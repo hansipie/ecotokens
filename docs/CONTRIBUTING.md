@@ -96,10 +96,11 @@ tests/
 Harnesses are listed in priority order. Bug fixes and parity work for higher-ranked harnesses come first, and docs list them in this order:
 
 1. Claude Code
-2. Codex
-3. Hermes
-4. Pi
-5. Others (Gemini CLI, Qwen Code)
+2. Antigravity
+3. Codex
+4. Hermes
+5. Pi
+6. Others (Gemini CLI, Qwen Code, OpenCode)
 
 When you add or change harness support, update the [feature matrix](harness-feature-matrix.md), [installation.md](installation.md) and the "Get started" table in the README.
 

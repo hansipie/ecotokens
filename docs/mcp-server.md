@@ -18,6 +18,7 @@ The server speaks JSON-RPC 2.0 over stdin/stdout (stdio transport) and stays ali
 | Target | Settings file | Entry key |
 |--------|--------------|-----------|
 | Claude Code | `~/.claude/settings.json` | `mcpServers.ecotokens` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers.ecotokens` |
 | Gemini CLI | `~/.gemini/settings.json` | `mcpServers.ecotokens` |
 | Qwen Code | `~/.qwen/settings.json` | `mcpServers.ecotokens` |
 
@@ -53,6 +54,8 @@ BM25 + semantic search over the indexed codebase. Prefer this over `grep`/`find`
 
 Returns a JSON array of results, each with `file_path`, `line_start`, `score`, and `snippet`.
 
+![ecotokens search workflow](../assets/screen_search.png)
+
 ---
 
 ### `ecotokens_outline`
@@ -63,6 +66,8 @@ Lists symbols (functions, structs, enums, traits, …) in a file or directory. U
 |-----------|------|---------|-------------|
 | `path` | string | required | Path to a file or directory |
 | `depth` | integer | `1` | Recursion depth for directories |
+
+![ecotokens outline workflow](../assets/screen_outline.png)
 | `kinds` | string[] | all | Filter by symbol kind (`fn`, `struct`, `impl`, `enum`, …) |
 
 Returns a JSON array of symbol descriptors with `id`, `name`, `kind`, `file`, and `line`.
@@ -119,6 +124,8 @@ Detects near-duplicate or structurally similar code blocks and returns refactori
 | `top_k` | integer | `10` | Maximum number of duplicate groups to return |
 
 Returns a plain-text report grouped by similarity, with file paths, line ranges, and a refactoring suggestion (exact duplicate, near duplicate, or subset).
+
+![ecotokens duplicates workflow](../assets/screen7_duplicates.png)
 
 ---
 
