@@ -10,6 +10,7 @@ Every `ecotokens` command, shell completions, the gain dashboard and the filter 
 |---------|-------------|
 | `ecotokens install` | On a terminal, with no option: full-screen setup assistant (↑↓ move, space toggle, enter next, esc back, q quit) to tick the target harnesses, then the features they support (auto-watch, router, handoff, Hermes plugin activation, Jev and its API key, AI summary, text rewrite model, semantic search provider and model), and applies the choices after a summary. Without a terminal (scripts, CI): same as `--target claude` |
 | `ecotokens install --target claude` | Install the PreToolUse + PostToolUse hooks and register the MCP server entry in `~/.claude/settings.json`. Any option skips the setup assistant |
+| `ecotokens install --target antigravity` | Install the `PreToolUse` hook in `~/.gemini/config/hooks.json` and register the MCP server in `~/.gemini/config/mcp_config.json` (covers Antigravity CLI, 2.0, and IDE) |
 | `ecotokens install --target codex` | Install the Codex plugin, `PreToolUse`/`PostToolUse` hooks in `~/.codex/hooks.json`, and MCP server in `~/.codex/config.toml` |
 | `ecotokens install --target hermes` | Install the Hermes plugin in `~/.hermes/plugins/` |
 | `ecotokens install --target hermes --enable-plugin` | Install and add to `plugins.enabled` in `~/.hermes/config.yaml` directly |
@@ -29,7 +30,7 @@ Every `ecotokens` command, shell completions, the gain dashboard and the filter 
 | `ecotokens jev [--period PERIOD] [--project PATH] [--json]` | TUI with detailed Jev usage - calls, fallbacks, latency, tokens, cost, recent calls (also `v` in `gain`); `--project` keeps the calls made in one project |
 | `ecotokens game [--period PERIOD]` | Space Invaders mini-game - filtered commands spawn enemies scaled by tokens saved |
 | `ecotokens config [--debug true\|false]` | Show or update global configuration (including debug mode) |
-| `ecotokens doctor [--json]` | Diagnose PATH, config, hook, MCP, and metrics setup without mutating files; shows which harnesses ecotokens is installed for (Claude Code, Gemini, Qwen, Pi, Hermes with each profile, Codex, OpenCode) |
+| `ecotokens doctor [--json]` | Diagnose PATH, config, hook, MCP, and metrics setup without mutating files; shows which harnesses ecotokens is installed for (Claude Code, Antigravity, Gemini, Qwen, Pi, Hermes with each profile, Codex, OpenCode) |
 | `ecotokens gain price --input X --output Y` | Set the model price in USD per million tokens, used for the cost avoided figure of `gain` (cost stays `n/a` until set) |
 | `ecotokens config --embed-provider candle\|ollama\|none` | Set the embedding backend (`candle` = local BERT, `ollama` = Ollama HTTP API, `none` = BM25 only) |
 | `ecotokens config --embed-model MODEL` | Set the embedding model (e.g. `qwen3-embedding:latest` for Ollama, or a HuggingFace ID for Candle) |

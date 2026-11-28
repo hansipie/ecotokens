@@ -165,10 +165,11 @@ pub enum Harness {
     Hermes,
     Codex,
     OpenCode,
+    Antigravity,
 }
 
 impl Harness {
-    pub const ALL: [Harness; 7] = [
+    pub const ALL: [Harness; 8] = [
         Harness::Claude,
         Harness::Gemini,
         Harness::Qwen,
@@ -176,6 +177,7 @@ impl Harness {
         Harness::Hermes,
         Harness::Codex,
         Harness::OpenCode,
+        Harness::Antigravity,
     ];
 
     /// The `--target` value of this harness.
@@ -188,6 +190,7 @@ impl Harness {
             Harness::Hermes => "hermes",
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
+            Harness::Antigravity => "antigravity",
         }
     }
 
@@ -200,6 +203,7 @@ impl Harness {
             Harness::Hermes => "Hermes Agent",
             Harness::Codex => "Codex",
             Harness::OpenCode => "OpenCode",
+            Harness::Antigravity => "Antigravity",
         }
     }
 
@@ -213,12 +217,13 @@ impl Harness {
             Harness::Hermes => "plugin in ~/.hermes/plugins/",
             Harness::Codex => "plugin, hooks and MCP server in ~/.codex/",
             Harness::OpenCode => "plugin in ~/.config/opencode/plugins/",
+            Harness::Antigravity => "hook and MCP server in ~/.gemini/config/",
         }
     }
 
     /// Whether `ecotokens watch` can start and stop with this harness' sessions.
-    /// Gemini has no session hooks; Codex has no SessionEnd; OpenCode's plugin
-    /// does not drive the watcher.
+    /// Gemini has no session hooks; Codex and Antigravity have no SessionEnd;
+    /// OpenCode's plugin does not drive the watcher.
     pub fn supports_auto_watch(self) -> bool {
         matches!(
             self,
@@ -471,7 +476,7 @@ pub struct HarnessState {
 #[derive(Debug, Clone)]
 pub struct WizardContext {
     /// One entry per [`Harness::ALL`] item, in the same order.
-    pub harnesses: [HarnessState; 7],
+    pub harnesses: [HarnessState; 8],
     pub auto_watch: bool,
     pub router_enabled: bool,
     pub handoff_enabled: bool,
@@ -856,7 +861,12 @@ mod tests {
         for f in [Feature::Jev, Feature::AiSummary, Feature::Embeddings] {
             assert_eq!(f.harnesses(&gemini), vec![Harness::Gemini], "{f:?}");
         }
-        let mixed = [Harness::Claude, Harness::Codex, Harness::Hermes];
+        let mixed = [
+            Harness::Claude,
+            Harness::Codex,
+            Harness::Hermes,
+            Harness::Antigravity,
+        ];
         assert_eq!(
             Feature::AutoWatch.harnesses(&mixed),
             vec![Harness::Claude, Harness::Hermes]

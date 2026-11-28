@@ -35,13 +35,14 @@ Support by agent:
 | Agent | Mechanism | Notes |
 |-------|-----------|-------|
 | Claude Code | `SessionStart` / `SessionEnd` shell hooks in `~/.claude/settings.json` | Installed by `auto-watch enable` |
+| Antigravity | — | Exposes `SessionStart` without `SessionEnd`; auto-watch not available for Antigravity |
 | Codex | — | Session hooks not yet supported; auto-watch not available for Codex |
 | Hermes | `on_session_start` / `on_session_end` plugin hooks | Built into the Hermes plugin; install first with `ecotokens install --target hermes` |
 | Pi | `session_start` / `session_end` events in the TypeScript extension | Built into the Pi extension |
 | Qwen Code | `SessionStart` / `SessionEnd` shell hooks in `~/.qwen/settings.json` | Installed automatically if Qwen hook is present |
 | Gemini CLI | — | Gemini does not expose session lifecycle hooks |
 
-## MCP server (Claude Code, Codex, Gemini CLI, Qwen Code)
+## MCP server (Claude Code, Antigravity, Codex, Gemini CLI, Qwen Code)
 
 `ecotokens mcp-server` starts a stdio MCP server backed by the ecotokens index and trace engines.
 
@@ -60,7 +61,7 @@ Exposed tools:
 - `ecotokens_duplicates` - detect near-duplicate code blocks
 - `ecotokens_rewrite` - paraphrase, retone, or translate a block of prose using a local model
 
-For Claude Code, Codex, Gemini CLI, and Qwen Code, `ecotokens install` registers this server automatically in each target's settings file (`mcpServers` in JSON settings, `[mcp_servers.ecotokens]` in Codex's `config.toml`).
+For Claude Code, Antigravity, Codex, Gemini CLI, and Qwen Code, `ecotokens install` registers this server automatically in each target's settings file (`mcpServers` in JSON settings / `~/.gemini/config/mcp_config.json`, `[mcp_servers.ecotokens]` in Codex's `config.toml`).
 
 Full reference for each tool: [mcp-server.md](mcp-server.md).
 
@@ -98,6 +99,19 @@ When the query matches a symbol name, callers are automatically appended:
 
 Results are automatically scoped to the current git project when using the global index - files from other indexed projects are silently filtered out.
 
+![ecotokens search output with automatic caller trace](../assets/screen_search.png)
+
+## Outline command
+
+`ecotokens outline` extracts symbols (functions, structs, enums, classes, traits, …) using tree-sitter so an agent can inspect a file's structure before deciding which lines to read.
+
+```bash
+ecotokens outline src/hook/handler.rs     # interactive TUI in a terminal, plain text when piped
+ecotokens outline src/ --depth 2          # directory overview
+```
+
+![ecotokens outline output for src/hook/handler.rs](../assets/screen_outline.png)
+
 ## Duplicates command
 
 _Less code is less tokens_
@@ -112,6 +126,8 @@ ecotokens duplicates --json                   # JSON output
 ```
 
 Each group shows the file paths, line ranges, similarity score, and a refactoring proposal (exact duplicate, near duplicate, or subset).
+
+![ecotokens duplicates output grouped by similarity](../assets/screen_duplicates.png)
 
 ## Embeddings
 

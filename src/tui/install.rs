@@ -58,7 +58,7 @@ enum Field {
 pub struct InstallWizard {
     ctx: WizardContext,
     step: Step,
-    selected: [bool; 7],
+    selected: [bool; 8],
     harness_cursor: usize,
     /// One switch per [`Feature::ALL`] item.
     switches: [bool; 9],
@@ -316,7 +316,7 @@ impl InstallWizard {
                     self.selected[self.harness_cursor] ^= true;
                 } else if key.code == KeyCode::Char('a') {
                     let all = self.selected.iter().all(|s| *s);
-                    self.selected = [!all; 7];
+                    self.selected = [!all; 8];
                 } else if next {
                     if self.chosen().is_empty() {
                         self.notice = Some("Select at least one harness (space).".into());

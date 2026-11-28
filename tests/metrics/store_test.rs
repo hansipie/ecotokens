@@ -381,6 +381,15 @@ fn opencode_agent_maps_to_opencode_hook_type() {
     assert_eq!(HookType::OpenCode.agent_label(), "opencode");
 }
 
+#[test]
+fn antigravity_agent_maps_to_antigravity_hook_type() {
+    assert_eq!(
+        agent_to_hook_type_pre("antigravity"),
+        HookType::AntigravityPreToolUse
+    );
+    assert_eq!(HookType::AntigravityPreToolUse.agent_label(), "antigravity");
+}
+
 // ── Session / subagent attribution ────────────────────────────────────────────
 
 use ecotokens::metrics::store::{sanitize_identifier, AgentContext};

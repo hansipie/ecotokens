@@ -78,6 +78,22 @@ In addition to hook installation, this also registers an MCP server entry in `~/
 }
 ```
 
+### Antigravity
+
+Works with **Antigravity CLI (`agy`)**, **Antigravity 2.0**, and **Antigravity IDE** through the shared `~/.gemini/config/` directory.
+
+```bash
+cargo install --path .
+ecotokens install --target antigravity
+```
+
+This writes two entries:
+
+- **Hook** (`~/.gemini/config/hooks.json`) — named `"ecotokens"` `PreToolUse` hook matching `run_command`, rewriting commands through `ecotokens hook-antigravity` via `overwrite.CommandLine`
+- **MCP server** (`~/.gemini/config/mcp_config.json`) — registers `ecotokens mcp-server` under `mcpServers.ecotokens`
+
+Antigravity's `PostToolUse` hook does not receive or rewrite tool outputs, so native file-tool results are not post-filtered; code-intelligence workflows are served through the registered MCP server.
+
 ### Codex
 
 ```bash
@@ -193,7 +209,7 @@ It also registers the ecotokens MCP server in `~/.qwen/settings.json`.
 ecotokens install --target all
 ```
 
-`--target all` covers Claude Code, Codex, Hermes, Pi, Gemini CLI, Qwen Code, and OpenCode in a single command.
+`--target all` covers Claude Code, Antigravity, Codex, Hermes, Pi, Gemini CLI, Qwen Code, and OpenCode in a single command.
 
 ### With AI summarization
 
@@ -209,14 +225,15 @@ This writes `ai_summary_enabled` and `ai_summary_model` to `~/.config/ecotokens/
 ### Uninstall
 
 ```bash
-ecotokens uninstall                    # Claude Code (default target)
-ecotokens uninstall --target codex     # Codex
-ecotokens uninstall --target hermes    # Hermes
-ecotokens uninstall --target pi        # Pi
-ecotokens uninstall --target gemini    # Gemini CLI
-ecotokens uninstall --target qwen      # Qwen Code
-ecotokens uninstall --target opencode  # OpenCode
-ecotokens uninstall --target all       # all targets
+ecotokens uninstall                      # Claude Code (default target)
+ecotokens uninstall --target antigravity # Antigravity (CLI, 2.0, IDE)
+ecotokens uninstall --target codex       # Codex
+ecotokens uninstall --target hermes      # Hermes
+ecotokens uninstall --target pi          # Pi
+ecotokens uninstall --target gemini      # Gemini CLI
+ecotokens uninstall --target qwen        # Qwen Code
+ecotokens uninstall --target opencode    # OpenCode
+ecotokens uninstall --target all         # all targets
 ```
 
 Uninstall commands use the same grouped output and only list entries that were present:
@@ -239,11 +256,11 @@ For Claude Code, uninstall also removes the model router (hook and `router-*` ag
 
 For Hermes, uninstall goes through the root home and every profile (`~/.hermes/profiles/<name>/`): it deletes each `plugins/ecotokens` directory and removes `ecotokens` from `plugins.enabled` in each `config.yaml`, leaving other entries untouched. Restart the Hermes gateway afterwards, since it keeps loaded plugins in memory.
 
-To check what is left, run `ecotokens doctor`: it lists every harness (Claude Code, Gemini CLI, Qwen Code, Pi, Hermes with each profile, Codex, OpenCode) as installed, partial, or not installed.
+To check what is left, run `ecotokens doctor`: it lists every harness (Claude Code, Antigravity, Gemini CLI, Qwen Code, Pi, Hermes with each profile, Codex, OpenCode) as installed, partial, or not installed.
 
 ## How each agent is wired
 
-Claude Code uses the `PreToolUse` + `PostToolUse` hooks (`~/.claude/settings.json`). Codex uses `PreToolUse` + `PostToolUse` hooks in `~/.codex/hooks.json` and registers the MCP server in `~/.codex/config.toml`. Hermes uses a plugin that sends outputs through `filter-output` via `HermesTransformTerminalOutput` and `HermesTransformToolResult` hook types. Pi uses a TypeScript extension (`~/.pi/agent/extensions/ecotokens.ts`) that intercepts `tool_call` (bash pre-exec) and `tool_result` (read/grep/find/ls post-exec) events in-process. Gemini CLI uses the `BeforeTool` + `AfterTool` hooks (`~/.gemini/settings.json`). Qwen Code uses the `PreToolUse` + `PostToolUse` hooks (`~/.qwen/settings.json`). OpenCode uses a JS/TS plugin (`~/.config/opencode/plugins/ecotokens.ts`) that intercepts `tool.execute.before` (bash) and `tool.execute.after` (read/grep/glob) events in-process.
+Claude Code uses the `PreToolUse` + `PostToolUse` hooks (`~/.claude/settings.json`). Antigravity uses a `PreToolUse` hook (`~/.gemini/config/hooks.json`, matching `run_command` with `overwrite.CommandLine`) and registers the MCP server in `~/.gemini/config/mcp_config.json`. Codex uses `PreToolUse` + `PostToolUse` hooks in `~/.codex/hooks.json` and registers the MCP server in `~/.codex/config.toml`. Hermes uses a plugin that sends outputs through `filter-output` via `HermesTransformTerminalOutput` and `HermesTransformToolResult` hook types. Pi uses a TypeScript extension (`~/.pi/agent/extensions/ecotokens.ts`) that intercepts `tool_call` (bash pre-exec) and `tool_result` (read/grep/find/ls post-exec) events in-process. Gemini CLI uses the `BeforeTool` + `AfterTool` hooks (`~/.gemini/settings.json`). Qwen Code uses the `PreToolUse` + `PostToolUse` hooks (`~/.qwen/settings.json`). OpenCode uses a JS/TS plugin (`~/.config/opencode/plugins/ecotokens.ts`) that intercepts `tool.execute.before` (bash) and `tool.execute.after` (read/grep/glob) events in-process.
 
 ## Build from source
 

@@ -54,6 +54,8 @@ enum Commands {
     Hook,
     /// Intercept a Gemini CLI tool call via BeforeTool hook (reads JSON from stdin)
     HookGemini,
+    /// Intercept an Antigravity tool call via PreToolUse hook (reads JSON from stdin)
+    HookAntigravity,
     /// Intercept a Qwen Code tool call via PreToolUse hook (reads JSON from stdin)
     HookQwen,
     /// Intercept a native Claude Code tool result via PostToolUse hook (reads JSON from stdin)
@@ -99,7 +101,7 @@ enum Commands {
         /// Working directory for git root detection (used by Pi extension)
         #[arg(long)]
         cwd: Option<PathBuf>,
-        /// Harness that triggered this filter (claude, gemini, qwen, pi, opencode, cli). Default: cli
+        /// Harness that triggered this filter (claude, antigravity, gemini, qwen, pi, codex, opencode, cli). Default: cli
         #[arg(long, default_value = "cli")]
         agent: String,
         /// Claude Code subagent type that ran the command (set by the hook inside a subagent)
@@ -164,9 +166,9 @@ enum Commands {
         #[arg(long, default_value_t, value_name = "PERIOD")]
         period: metrics::report::Period,
     },
-    /// Install ecotokens hook in ~/.claude/settings.json, ~/.gemini/settings.json, ~/.qwen/settings.json, ~/.pi/agent/extensions/, ~/.hermes/plugins/, ~/.codex/plugins/, or ~/.config/opencode/plugins/
+    /// Install ecotokens hook in ~/.claude/settings.json, ~/.gemini/config/hooks.json, ~/.gemini/settings.json, ~/.qwen/settings.json, ~/.pi/agent/extensions/, ~/.hermes/plugins/, ~/.codex/plugins/, or ~/.config/opencode/plugins/
     Install {
-        /// Target AI tool to install for: claude, gemini, qwen, pi, hermes, codex, opencode, or all (default: claude).
+        /// Target AI tool to install for: claude, antigravity, gemini, qwen, pi, hermes, codex, opencode, or all (default: claude).
         /// Without any option on a terminal, `install` starts a setup assistant instead.
         #[arg(long)]
         target: Option<String>,
@@ -180,9 +182,9 @@ enum Commands {
         #[arg(long)]
         enable_plugin: bool,
     },
-    /// Remove ecotokens hook from ~/.claude/settings.json, ~/.gemini/settings.json, ~/.qwen/settings.json, ~/.pi/agent/extensions/, ~/.hermes/plugins/, ~/.codex/plugins/, or ~/.config/opencode/plugins/
+    /// Remove ecotokens hook from ~/.claude/settings.json, ~/.gemini/config/hooks.json, ~/.gemini/settings.json, ~/.qwen/settings.json, ~/.pi/agent/extensions/, ~/.hermes/plugins/, ~/.codex/plugins/, or ~/.config/opencode/plugins/
     Uninstall {
-        /// Target to uninstall from: claude, gemini, qwen, pi, hermes, codex, opencode, or all (default: claude)
+        /// Target to uninstall from: claude, antigravity, gemini, qwen, pi, hermes, codex, opencode, or all (default: claude)
         #[arg(long, default_value = "claude")]
         target: String,
     },
@@ -1472,21 +1474,32 @@ fn cmd_install_targets(
     let claude_path = default_settings_path();
     let claude_json = default_claude_json_path();
     let gemini_path = install::default_gemini_settings_path();
+    let antigravity_hooks_path = install::default_antigravity_hooks_path();
+    let antigravity_mcp_path = install::default_antigravity_mcp_path();
     let qwen_path = install::default_qwen_settings_path();
     let hermes_plugin_dir = install::default_hermes_plugin_dir();
     let codex_plugin_dir = install::default_codex_plugin_dir();
 
-    const VALID: [&str; 8] = [
-        "claude", "gemini", "qwen", "pi", "hermes", "codex", "opencode", "all",
+    const VALID: [&str; 9] = [
+        "claude",
+        "antigravity",
+        "gemini",
+        "qwen",
+        "pi",
+        "hermes",
+        "codex",
+        "opencode",
+        "all",
     ];
     if let Some(bad) = targets.iter().find(|t| !VALID.contains(t)) {
         eprintln!(
-            "unknown target '{bad}'. Valid values: claude, gemini, qwen, pi, hermes, codex, opencode, all"
+            "unknown target '{bad}'. Valid values: claude, antigravity, gemini, qwen, pi, hermes, codex, opencode, all"
         );
         std::process::exit(1);
     }
     let wants = |name: &str| targets.iter().any(|t| *t == name || *t == "all");
     let install_claude = wants("claude");
+    let install_antigravity = wants("antigravity");
     let install_gemini = wants("gemini");
     let install_qwen = wants("qwen");
     let install_pi = wants("pi");
@@ -1535,6 +1548,32 @@ fn cmd_install_targets(
                     eprintln!("install error (claude session hooks): {e}");
                     std::process::exit(1);
                 }
+            }
+        }
+    }
+
+    if install_antigravity {
+        print_install_section(&mut first_section, "Install Antigravity");
+        match (antigravity_hooks_path, antigravity_mcp_path) {
+            (Some(ref hooks_p), Some(ref mcp_p)) => {
+                match install::install_antigravity_hook(hooks_p) {
+                    Ok(()) => print_install_item("ok", "hook", hooks_p),
+                    Err(e) => {
+                        eprintln!("install error (antigravity hook): {e}");
+                        std::process::exit(1);
+                    }
+                }
+                match install::install_antigravity_mcp(mcp_p) {
+                    Ok(()) => print_install_item("ok", "MCP server", mcp_p),
+                    Err(e) => {
+                        eprintln!("install error (antigravity mcp server): {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            _ => {
+                eprintln!("cannot determine Antigravity config path on this system");
+                std::process::exit(1);
             }
         }
     }
@@ -1799,10 +1838,11 @@ fn cmd_install_targets(
 }
 
 /// What is on this machine for each harness, in `Harness::ALL` order.
-fn wizard_harness_states() -> [install_wizard::HarnessState; 7] {
+fn wizard_harness_states() -> [install_wizard::HarnessState; 8] {
     use install_wizard::{Harness, HarnessState};
     let home = dirs::home_dir();
     let under_home = |rel: &str| home.as_ref().is_some_and(|h| h.join(rel).is_dir());
+    let file_under_home = |rel: &str| home.as_ref().is_some_and(|h| h.join(rel).is_file());
     let check = |p: Option<std::path::PathBuf>, f: fn(&Path) -> bool| p.is_some_and(|p| f(&p));
     let claude_settings = default_settings_path();
     Harness::ALL.map(|h| match h {
@@ -1811,7 +1851,7 @@ fn wizard_harness_states() -> [install_wizard::HarnessState; 7] {
             installed: install::is_hook_installed(&claude_settings),
         },
         Harness::Gemini => HarnessState {
-            detected: under_home(".gemini"),
+            detected: file_under_home(".gemini/settings.json"),
             installed: check(
                 install::default_gemini_settings_path(),
                 install::is_gemini_hook_installed,
@@ -1850,6 +1890,16 @@ fn wizard_harness_states() -> [install_wizard::HarnessState; 7] {
             installed: check(
                 install::default_opencode_plugin_path(),
                 install::is_opencode_plugin_installed,
+            ),
+        },
+        Harness::Antigravity => HarnessState {
+            detected: under_home(".gemini/antigravity-cli")
+                || under_home(".gemini/antigravity")
+                || under_home(".gemini/antigravity-ide")
+                || under_home(".gemini/config"),
+            installed: check(
+                install::default_antigravity_hooks_path(),
+                install::is_antigravity_hook_installed,
             ),
         },
     })
@@ -2131,11 +2181,14 @@ fn cmd_uninstall(target: String) {
     let claude_path = default_settings_path();
     let claude_json = default_claude_json_path();
     let gemini_path = install::default_gemini_settings_path();
+    let antigravity_hooks_path = install::default_antigravity_hooks_path();
+    let antigravity_mcp_path = install::default_antigravity_mcp_path();
     let qwen_path = install::default_qwen_settings_path();
     let hermes_home = install::default_hermes_home();
     let codex_plugin_dir = install::default_codex_plugin_dir();
 
     let uninstall_claude = matches!(target.as_str(), "claude" | "all");
+    let uninstall_antigravity = matches!(target.as_str(), "antigravity" | "all");
     let uninstall_gemini = matches!(target.as_str(), "gemini" | "all");
     let uninstall_qwen = matches!(target.as_str(), "qwen" | "all");
     let uninstall_pi = matches!(target.as_str(), "pi" | "all");
@@ -2144,6 +2197,7 @@ fn cmd_uninstall(target: String) {
     let uninstall_opencode = matches!(target.as_str(), "opencode" | "all");
 
     if !uninstall_claude
+        && !uninstall_antigravity
         && !uninstall_gemini
         && !uninstall_qwen
         && !uninstall_pi
@@ -2152,7 +2206,7 @@ fn cmd_uninstall(target: String) {
         && !uninstall_opencode
     {
         eprintln!(
-            "unknown target '{}'. Valid values: claude, gemini, qwen, pi, hermes, codex, opencode, all",
+            "unknown target '{}'. Valid values: claude, antigravity, gemini, qwen, pi, hermes, codex, opencode, all",
             target
         );
         std::process::exit(1);
@@ -2208,6 +2262,37 @@ fn cmd_uninstall(target: String) {
             }
             Err(e) => {
                 eprintln!("uninstall error (claude): {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if uninstall_antigravity {
+        print_install_section(&mut first_section, "Uninstall Antigravity");
+        match (antigravity_hooks_path, antigravity_mcp_path) {
+            (Some(ref hooks_p), Some(ref mcp_p)) => {
+                let had_hook = install::is_antigravity_hook_installed(hooks_p);
+                let had_mcp = install::is_antigravity_mcp_registered(mcp_p);
+                match install::uninstall_antigravity(hooks_p, mcp_p) {
+                    Ok(()) => {
+                        if had_hook {
+                            print_install_item("removed", "hook", hooks_p);
+                        }
+                        if had_mcp {
+                            print_install_item("removed", "MCP server", mcp_p);
+                        }
+                        if !had_hook && !had_mcp {
+                            print_install_note("nothing to uninstall");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("uninstall error (antigravity): {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            _ => {
+                eprintln!("cannot determine Antigravity config path on this system");
                 std::process::exit(1);
             }
         }
@@ -4661,6 +4746,7 @@ fn main() {
     match cli.command {
         Commands::Hook => hook::handle(),
         Commands::HookGemini => hook::handle_gemini(),
+        Commands::HookAntigravity => hook::handle_antigravity(),
         Commands::HookQwen => hook::handle_qwen(),
         Commands::HookPost { agent } => {
             hook::handle_post(metrics::store::agent_to_hook_type_post(&agent))

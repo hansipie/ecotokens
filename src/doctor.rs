@@ -40,6 +40,8 @@ struct DoctorPaths {
     metrics_path: Option<PathBuf>,
     claude_settings_path: Option<PathBuf>,
     gemini_settings_path: Option<PathBuf>,
+    antigravity_hooks_path: Option<PathBuf>,
+    antigravity_mcp_path: Option<PathBuf>,
     qwen_settings_path: Option<PathBuf>,
     pi_extension_path: Option<PathBuf>,
     /// Hermes root home; its `profiles/<name>/` homes are scanned too.
@@ -68,6 +70,8 @@ pub fn run() -> DoctorReport {
         metrics_path: metrics::store::metrics_path(),
         claude_settings_path: install::default_claude_settings_path(),
         gemini_settings_path: install::default_gemini_settings_path(),
+        antigravity_hooks_path: install::default_antigravity_hooks_path(),
+        antigravity_mcp_path: install::default_antigravity_mcp_path(),
         qwen_settings_path: install::default_qwen_settings_path(),
         pi_extension_path: install::default_pi_extension_path(),
         hermes_home: install::default_hermes_home(),
@@ -98,6 +102,21 @@ fn run_with_paths(paths: DoctorPaths) -> DoctorReport {
             install::is_gemini_hook_installed,
             install::is_gemini_post_hook_installed,
             install::is_gemini_mcp_registered,
+        ),
+        check_components(
+            "Antigravity setup",
+            &[
+                (
+                    "pre_hook",
+                    paths.antigravity_hooks_path.as_deref(),
+                    install::is_antigravity_hook_installed,
+                ),
+                (
+                    "mcp_server",
+                    paths.antigravity_mcp_path.as_deref(),
+                    install::is_antigravity_mcp_registered,
+                ),
+            ],
         ),
         check_agent_install(
             "Qwen setup",
@@ -624,6 +643,15 @@ mod tests {
             metrics_path: Some(dir.path().join("metrics.db")),
             claude_settings_path: Some(dir.path().join(".claude").join("settings.json")),
             gemini_settings_path: Some(dir.path().join(".gemini").join("settings.json")),
+            antigravity_hooks_path: Some(
+                dir.path().join(".gemini").join("config").join("hooks.json"),
+            ),
+            antigravity_mcp_path: Some(
+                dir.path()
+                    .join(".gemini")
+                    .join("config")
+                    .join("mcp_config.json"),
+            ),
             qwen_settings_path: Some(dir.path().join(".qwen").join("settings.json")),
             pi_extension_path: Some(dir.path().join(".pi").join("ecotokens.ts")),
             hermes_home: Some(dir.path().join(".hermes")),
@@ -849,5 +877,43 @@ mod tests {
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["ok"], true);
         assert!(!report.has_errors());
+    }
+
+    #[test]
+    fn antigravity_setup_reports_not_installed_partial_and_ok() {
+        let dir = tempdir().unwrap();
+        let hooks = dir.path().join("hooks.json");
+        let mcp = dir.path().join("mcp_config.json");
+        let run_check = || {
+            check_components(
+                "Antigravity setup",
+                &[
+                    (
+                        "pre_hook",
+                        Some(hooks.as_path()),
+                        install::is_antigravity_hook_installed,
+                    ),
+                    (
+                        "mcp_server",
+                        Some(mcp.as_path()),
+                        install::is_antigravity_mcp_registered,
+                    ),
+                ],
+            )
+        };
+
+        let none = run_check();
+        assert_eq!(none.status, DoctorStatus::Ok);
+        assert_eq!(none.message, "not installed");
+
+        install::install_antigravity_hook(&hooks).unwrap();
+        let partial = run_check();
+        assert_eq!(partial.status, DoctorStatus::Warning);
+        assert!(partial.message.contains("pre_hook=true, mcp_server=false"));
+
+        install::install_antigravity_mcp(&mcp).unwrap();
+        let ok = run_check();
+        assert_eq!(ok.status, DoctorStatus::Ok);
+        assert_eq!(ok.message, "installed (pre_hook, mcp_server)");
     }
 }

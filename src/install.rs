@@ -12,6 +12,9 @@ const POST_HOOK_MATCHER: &str = "Read|Grep|Glob";
 
 const GEMINI_POST_HOOK_COMMAND: &str = "ecotokens hook-post-gemini";
 const GEMINI_POST_HOOK_MATCHER: &str = "read_file|search_file_content|list_directory";
+const ANTIGRAVITY_HOOK_NAME: &str = "ecotokens";
+const ANTIGRAVITY_HOOK_COMMAND: &str = "ecotokens hook-antigravity";
+const ANTIGRAVITY_HOOK_MATCHER: &str = "run_command";
 const QWEN_POST_HOOK_COMMAND: &str = "ecotokens hook-post-qwen";
 const QWEN_POST_HOOK_MATCHER: &str = "read_file|search_files|list_dir";
 
@@ -523,6 +526,101 @@ pub fn uninstall_gemini(settings_path: &Path) -> InstallResult {
     remove_hook_generic(&mut v, "AfterTool", GEMINI_POST_HOOK_COMMAND);
     remove_ecotokens_mcp_server(&mut v);
     write_settings(settings_path, &v)
+}
+
+// ============================================================================
+// Antigravity Support (CLI, 2.0, IDE — ~/.gemini/config/hooks.json + mcp_config.json)
+// ============================================================================
+
+/// Get the default Antigravity hooks path: ~/.gemini/config/hooks.json
+pub fn default_antigravity_hooks_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|d| d.join(".gemini").join("config").join("hooks.json"))
+}
+
+/// Get the default Antigravity MCP config path: ~/.gemini/config/mcp_config.json
+pub fn default_antigravity_mcp_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|d| d.join(".gemini").join("config").join("mcp_config.json"))
+}
+
+fn has_antigravity_hook(v: &serde_json::Value) -> bool {
+    v[ANTIGRAVITY_HOOK_NAME]["PreToolUse"]
+        .as_array()
+        .map(|groups| {
+            groups.iter().any(|g| {
+                g["hooks"]
+                    .as_array()
+                    .map(|handlers| {
+                        handlers.iter().any(|h| {
+                            h["command"]
+                                .as_str()
+                                .is_some_and(|c| c == ANTIGRAVITY_HOOK_COMMAND)
+                        })
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Install the PreToolUse hook into ~/.gemini/config/hooks.json (idempotent).
+pub fn install_antigravity_hook(hooks_path: &Path) -> InstallResult {
+    let mut v = read_settings_checked(hooks_path)?;
+    if !has_antigravity_hook(&v) {
+        let Some(obj) = v.as_object_mut() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "{} must be a JSON object; refusing to overwrite it",
+                    hooks_path.display()
+                ),
+            ));
+        };
+        obj.insert(
+            ANTIGRAVITY_HOOK_NAME.to_string(),
+            serde_json::json!({
+                "PreToolUse": [
+                    hook_entry(ANTIGRAVITY_HOOK_MATCHER, ANTIGRAVITY_HOOK_COMMAND)
+                ]
+            }),
+        );
+    }
+    write_settings(hooks_path, &v)
+}
+
+/// Check if the ecotokens PreToolUse hook is installed in ~/.gemini/config/hooks.json.
+pub fn is_antigravity_hook_installed(hooks_path: &Path) -> bool {
+    has_antigravity_hook(&read_settings(hooks_path))
+}
+
+/// Install the ecotokens MCP server entry into ~/.gemini/config/mcp_config.json (idempotent).
+pub fn install_antigravity_mcp(mcp_path: &Path) -> InstallResult {
+    install_mcp_server(mcp_path)
+}
+
+/// Check if the ecotokens MCP server is registered in ~/.gemini/config/mcp_config.json.
+pub fn is_antigravity_mcp_registered(mcp_path: &Path) -> bool {
+    has_ecotokens_mcp_server(&read_settings(mcp_path))
+}
+
+/// Remove the ecotokens hook from ~/.gemini/config/hooks.json and MCP entry from
+/// ~/.gemini/config/mcp_config.json, preserving all third-party entries.
+pub fn uninstall_antigravity(hooks_path: &Path, mcp_path: &Path) -> InstallResult {
+    if hooks_path.exists() {
+        let mut v = read_settings_checked(hooks_path)?;
+        if has_antigravity_hook(&v) {
+            if let Some(obj) = v.as_object_mut() {
+                obj.remove(ANTIGRAVITY_HOOK_NAME);
+            }
+            write_settings(hooks_path, &v)?;
+        }
+    }
+    if mcp_path.exists() {
+        let mut v = read_settings_checked(mcp_path)?;
+        if remove_ecotokens_mcp_server(&mut v) {
+            write_settings(mcp_path, &v)?;
+        }
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -1356,5 +1454,89 @@ pub fn uninstall_completion_script(path: &Path) -> std::io::Result<bool> {
         Ok(_) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod antigravity_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn antigravity_install_uninstall_is_idempotent_and_preserves_third_party() {
+        let dir = tempdir().unwrap();
+        let hooks_path = dir.path().join("hooks.json");
+        let mcp_path = dir.path().join("mcp_config.json");
+
+        std::fs::write(
+            &hooks_path,
+            r#"{
+  "lint-checker": {
+    "PostToolUse": [
+      { "matcher": "run_command", "hooks": [{ "type": "command", "command": "./lint.sh" }] }
+    ]
+  }
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &mcp_path,
+            r#"{ "mcpServers": { "other": { "command": "other-mcp" } } }"#,
+        )
+        .unwrap();
+
+        assert!(!is_antigravity_hook_installed(&hooks_path));
+        assert!(!is_antigravity_mcp_registered(&mcp_path));
+
+        install_antigravity_hook(&hooks_path).unwrap();
+        install_antigravity_hook(&hooks_path).unwrap();
+        install_antigravity_mcp(&mcp_path).unwrap();
+        install_antigravity_mcp(&mcp_path).unwrap();
+
+        assert!(is_antigravity_hook_installed(&hooks_path));
+        assert!(is_antigravity_mcp_registered(&mcp_path));
+
+        let hooks_val: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&hooks_path).unwrap()).unwrap();
+        assert!(hooks_val.get("lint-checker").is_some());
+        assert_eq!(
+            hooks_val["ecotokens"]["PreToolUse"][0]["matcher"],
+            "run_command"
+        );
+        assert_eq!(
+            hooks_val["ecotokens"]["PreToolUse"][0]["hooks"][0]["command"],
+            "ecotokens hook-antigravity"
+        );
+
+        let mcp_val: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&mcp_path).unwrap()).unwrap();
+        assert!(mcp_val["mcpServers"].get("other").is_some());
+        assert!(mcp_val["mcpServers"].get("ecotokens").is_some());
+
+        uninstall_antigravity(&hooks_path, &mcp_path).unwrap();
+        uninstall_antigravity(&hooks_path, &mcp_path).unwrap();
+
+        assert!(!is_antigravity_hook_installed(&hooks_path));
+        assert!(!is_antigravity_mcp_registered(&mcp_path));
+
+        let hooks_after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&hooks_path).unwrap()).unwrap();
+        assert!(hooks_after.get("lint-checker").is_some());
+        assert!(hooks_after.get("ecotokens").is_none());
+
+        let mcp_after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&mcp_path).unwrap()).unwrap();
+        assert!(mcp_after["mcpServers"].get("other").is_some());
+        assert!(mcp_after["mcpServers"].get("ecotokens").is_none());
+    }
+
+    #[test]
+    fn antigravity_install_refuses_to_overwrite_invalid_json() {
+        let dir = tempdir().unwrap();
+        let hooks_path = dir.path().join("hooks.json");
+        std::fs::write(&hooks_path, "{invalid").unwrap();
+        let err = install_antigravity_hook(&hooks_path).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_to_string(&hooks_path).unwrap(), "{invalid");
     }
 }
