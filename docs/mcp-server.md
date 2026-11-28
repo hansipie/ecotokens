@@ -125,7 +125,7 @@ Detects near-duplicate or structurally similar code blocks and returns refactori
 
 Returns a plain-text report grouped by similarity, with file paths, line ranges, and a refactoring suggestion (exact duplicate, near duplicate, or subset).
 
-![ecotokens duplicates workflow](../assets/screen7_duplicates.png)
+![ecotokens duplicates workflow](../assets/screen_duplicates.png)
 
 ---
 

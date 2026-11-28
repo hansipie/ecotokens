@@ -157,7 +157,9 @@ Beyond shell output filtering, ecotokens indexes your codebase locally and expos
 |---|---|
 | ![ecotokens search](assets/screen_search.png) | ![ecotokens outline](assets/screen_outline.png) |
 
-Near-duplicate detection (`ecotokens duplicates`) groups similar blocks across the repository with refactoring hints — see [`docs/code-intelligence.md`](docs/code-intelligence.md) and [`docs/mcp-server.md`](docs/mcp-server.md) for full examples (including [`assets/screen7_duplicates.png`](assets/screen7_duplicates.png)).
+Near-duplicate detection (`ecotokens duplicates`) groups similar blocks across the repository with refactoring hints — see [`docs/code-intelligence.md`](docs/code-intelligence.md) and [`docs/mcp-server.md`](docs/mcp-server.md) for full examples.
+
+![ecotokens duplicates](assets/screen_duplicates.png)
 
 ## Recovering the full output
 

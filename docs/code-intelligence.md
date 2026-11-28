@@ -127,7 +127,7 @@ ecotokens duplicates --json                   # JSON output
 
 Each group shows the file paths, line ranges, similarity score, and a refactoring proposal (exact duplicate, near duplicate, or subset).
 
-![ecotokens duplicates output grouped by similarity](../assets/screen7_duplicates.png)
+![ecotokens duplicates output grouped by similarity](../assets/screen_duplicates.png)
 
 ## Embeddings
 
