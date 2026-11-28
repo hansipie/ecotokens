@@ -22,7 +22,7 @@ On one developer workstation, ecotokens recorded **61 273 hook executions** betw
 | Biggest command family | `grep`, with 64 689 640 tokens saved |
 | Last month (2026-10-21 to 2026-11-20) | 41 285 739 tokens saved, 80.2% |
 
-[Claude Code](https://claude.ai/code), Codex, [Hermes](https://hermes.dev), [Pi](https://pi.dev), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Qwen Code](https://github.com/QwenLM/qwen-code), and [OpenCode](https://opencode.ai) can all dump massive command outputs and native tool results into your context window. ecotokens sits in front of those outputs, removes the noise, preserves the important bits, and records the before/after savings locally.
+[Claude Code](https://claude.ai/code), [Antigravity](https://antigravity.google), Codex, [Hermes](https://hermes.dev), [Pi](https://pi.dev), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Qwen Code](https://github.com/QwenLM/qwen-code), and [OpenCode](https://opencode.ai) can all dump massive command outputs and native tool results into your context window. ecotokens sits in front of those outputs, removes the noise, preserves the important bits, and records the before/after savings locally.
 
 Built on a *"set it and forget it!"* philosophy: one install command, zero configuration, then automatic compression for shell commands, file reads, grep/search results, directory listings, and code-intelligence workflows.
 
@@ -39,7 +39,7 @@ Full methodology and per-family breakdown: [`docs/BENCHMARKS.md`](docs/BENCHMARK
 | **PreToolUse hook** | Intercepts every shell (`Bash`) command before its output reaches the model - filters, compresses, and records savings |
 | **PostToolUse hook** | Intercepts native tool results (`Read`/`read_file`, `Grep`/`search_file_content`, `Glob`/`list_directory`) - outline-based compression for source files, grep trimming, glob denoising |
 | **Gain dashboard** | Interactive TUI - token savings by command family or project, sparkline, diff view, history log |
-| **Multi-agent support** | Works with Claude Code, Codex, Hermes, Pi, Gemini CLI, Qwen Code, and OpenCode out of the box |
+| **Multi-agent support** | Works with Claude Code, Antigravity, Codex, Hermes, Pi, Gemini CLI, Qwen Code, and OpenCode out of the box |
 | **Precision guarantees** | Errors, failures, and stack traces are never removed; secrets are redacted before filtering |
 | **Code intelligence** | BM25 + vector search (Candle zero-config or Ollama), symbol lookup, call graph tracing, near-duplicate detection |
 | **MCP server** | Exposes code-intelligence tools over stdio (`ecotokens mcp-server`) and auto-registers in agent settings on install |
@@ -102,6 +102,7 @@ To skip the questions (scripts, CI, or when you already know what you want), pas
 | Agent | Command |
 |-------|---------|
 | Claude Code | `ecotokens install --target claude` |
+| Antigravity (CLI, 2.0, IDE) | `ecotokens install --target antigravity` |
 | Codex | `ecotokens install --target codex` |
 | Hermes | `ecotokens install --target hermes --enable-plugin` |
 | Pi | `ecotokens install --target pi` |
@@ -147,6 +148,18 @@ It works only in Claude Code (terminal, or the Code tab of the desktop app), not
 | `ecotokens doctor` | Diagnose the setup |
 
 The complete list, with shell completions, is in [`docs/commands.md`](docs/commands.md).
+
+## Code intelligence at a glance
+
+Beyond shell output filtering, ecotokens indexes your codebase locally and exposes `search`, `outline`, `symbol`, `trace`, and `duplicates` both in the CLI and over MCP — so agents locate the exact symbol and its callers instead of reading whole files.
+
+| Hybrid search + caller trace (`ecotokens search`) | Tree-sitter symbol outline (`ecotokens outline`) |
+|---|---|
+| ![ecotokens search](assets/screen_search.png) | ![ecotokens outline](assets/screen_outline.png) |
+
+Near-duplicate detection (`ecotokens duplicates`) groups similar blocks across the repository with refactoring hints — see [`docs/code-intelligence.md`](docs/code-intelligence.md) and [`docs/mcp-server.md`](docs/mcp-server.md) for full examples.
+
+![ecotokens duplicates](assets/screen_duplicates.png)
 
 ## Recovering the full output
 
@@ -219,7 +232,7 @@ command or a message.
 ## Requirements
 
 - Rust ≥ 1.75 (stable)
-- One or more of: Claude Code (with hook support), Codex, Hermes, Pi ≥ 0.62.0, Gemini CLI ≥ 0.1.0, Qwen Code, OpenCode
+- One or more of: Claude Code (with hook support), Antigravity (CLI, 2.0, or IDE), Codex, Hermes, Pi ≥ 0.62.0, Gemini CLI ≥ 0.1.0, Qwen Code, OpenCode
 - Internet access on first use (Candle downloads `all-MiniLM-L6-v2` ~90 MB from HuggingFace Hub; cached locally after that)
 - Ollama (optional, for AI summarization, [text rewrite](docs/local-models.md) and/or Ollama-backed embeddings), running locally with at least the `llama3.2:latest` model pulled (`ollama pull llama3.2`). It is the default model of AI summaries and rewrite; set `ai_summary_model` / `rewrite_model` to use another one. An Ollama embedding provider needs an explicit model; without one, ecotokens falls back to the built-in Candle all-MiniLM-L6-v2
 - A [TypeSafe](https://docs.typesafe.ai) API key in the `TYPESAFE_API_KEY` environment variable (optional, for [Jev judgments](docs/jev-integration.md) and the [model router](docs/model-router.md)); without it, every Jev use falls back to the existing heuristic

@@ -31,9 +31,9 @@ flowchart LR
 
 ### 1. Hook intercepts the tool call
 
-`ecotokens hook` handles Claude Code `PreToolUse` events, and `ecotokens hook-gemini` handles Gemini CLI `BeforeTool` events.
+`ecotokens hook` handles Claude Code `PreToolUse` events, `ecotokens hook-antigravity` handles Antigravity `PreToolUse` events (`run_command`, rewriting `CommandLine` via `overwrite`), and `ecotokens hook-gemini` handles Gemini CLI `BeforeTool` events.
 
-Both handlers:
+These handlers:
 
 - read the hook payload from `stdin`
 - extract the shell command

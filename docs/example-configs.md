@@ -69,6 +69,40 @@ All snippets use `ecotokens` as the binary name. Replace it with the absolute pa
 
 ---
 
+## Antigravity
+
+Applies to **Antigravity CLI (`agy`)**, **Antigravity 2.0**, and **Antigravity IDE** via `~/.gemini/config/`.
+
+### Hook (`~/.gemini/config/hooks.json`)
+
+```json
+{
+  "ecotokens": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [{ "type": "command", "command": "ecotokens hook-antigravity" }]
+      }
+    ]
+  }
+}
+```
+
+### MCP server (`~/.gemini/config/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "ecotokens": {
+      "command": "ecotokens",
+      "args": ["mcp-server"]
+    }
+  }
+}
+```
+
+---
+
 ## Gemini CLI
 
 **File:** `~/.gemini/settings.json`

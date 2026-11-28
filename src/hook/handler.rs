@@ -530,6 +530,96 @@ pub fn handle_qwen() {
     handle_shell_tool_hook("PreToolUse", "qwen");
 }
 
+/// Payload structure for Antigravity PreToolUse hooks (camelCase protojson).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AntigravityPreToolPayload {
+    #[serde(default)]
+    tool_call: Option<AntigravityToolCall>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    conversation_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AntigravityToolCall {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    args: serde_json::Value,
+}
+
+fn handle_antigravity_payload(
+    raw_json: &str,
+    exclusions: &[String],
+    debug: bool,
+) -> serde_json::Value {
+    let allow = || serde_json::json!({ "decision": "allow" });
+    let payload: AntigravityPreToolPayload = match serde_json::from_str(raw_json) {
+        Ok(p) => p,
+        Err(_) => return allow(),
+    };
+    let Some(tool_call) = payload.tool_call else {
+        return allow();
+    };
+    if tool_call.name != "run_command" {
+        return allow();
+    }
+    let command = tool_call.args["CommandLine"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if command.is_empty() {
+        return allow();
+    }
+
+    let input = HookInput {
+        command,
+        cwd: payload.cwd,
+        session_id: payload.conversation_id,
+        ..Default::default()
+    };
+    match handle_hook_input(&input, exclusions, debug, "antigravity") {
+        HookOutput::Passthrough => allow(),
+        HookOutput::Rewrite(new_cmd) => {
+            if debug {
+                let (cmd, _) = crate::masking::mask(&input.command);
+                let (rewritten, _) = crate::masking::mask(&new_cmd);
+                eprintln!("[ecotokens debug] rewriting (antigravity): {cmd} → {rewritten}");
+            }
+            serde_json::json!({
+                "decision": "allow",
+                "overwrite": {
+                    "CommandLine": new_cmd
+                }
+            })
+        }
+    }
+}
+
+/// Top-level hook stdin→stdout handler for Antigravity PreToolUse events.
+pub fn handle_antigravity() {
+    use super::MAX_STDIN_BYTES;
+    use std::io::Read;
+
+    let mut stdin = String::new();
+    std::io::stdin()
+        .take(MAX_STDIN_BYTES as u64 + 1)
+        .read_to_string(&mut stdin)
+        .unwrap_or_default();
+
+    let response = if stdin.len() > MAX_STDIN_BYTES {
+        serde_json::json!({ "decision": "allow" })
+    } else {
+        let settings = crate::config::Settings::load();
+        handle_antigravity_payload(&stdin, &settings.exclusions, settings.debug)
+    };
+    if let Ok(s) = serde_json::to_string(&response) {
+        println!("{s}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{handle_hook_input, parse_wrapper, peel_ecotokens_wrapper, HookInput, HookOutput};
@@ -611,5 +701,57 @@ mod tests {
                 "routing mismatch for {cmd}: expected {expect}"
             );
         }
+    }
+
+    #[test]
+    fn antigravity_rewrites_run_command_with_overwrite() {
+        let payload = serde_json::json!({
+            "conversationId": "conv-123",
+            "cwd": "/tmp/project",
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "toolu_01",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "cargo test"
+                }
+            }
+        })
+        .to_string();
+        let resp = super::handle_antigravity_payload(&payload, &[], false);
+        assert_eq!(resp["decision"], "allow");
+        let cmd = resp["overwrite"]["CommandLine"]
+            .as_str()
+            .expect("CommandLine overwrite expected");
+        assert!(cmd.starts_with("ecotokens filter --agent antigravity "));
+        assert!(cmd.contains("--cwd '/tmp/project'"));
+        assert!(cmd.ends_with("-- bash -c 'cargo test'"));
+    }
+
+    #[test]
+    fn antigravity_passes_through_non_shell_excluded_and_invalid() {
+        let read_payload = serde_json::json!({
+            "toolCall": {
+                "name": "read_file",
+                "args": { "Path": "/tmp/a.rs" }
+            }
+        })
+        .to_string();
+        let resp = super::handle_antigravity_payload(&read_payload, &[], false);
+        assert_eq!(resp, serde_json::json!({ "decision": "allow" }));
+
+        let excluded_payload = serde_json::json!({
+            "toolCall": {
+                "name": "run_command",
+                "args": { "CommandLine": "git status" }
+            }
+        })
+        .to_string();
+        let resp =
+            super::handle_antigravity_payload(&excluded_payload, &["git".to_string()], false);
+        assert_eq!(resp, serde_json::json!({ "decision": "allow" }));
+
+        let invalid_resp = super::handle_antigravity_payload("{not json", &[], false);
+        assert_eq!(invalid_resp, serde_json::json!({ "decision": "allow" }));
     }
 }

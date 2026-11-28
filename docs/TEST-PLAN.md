@@ -96,7 +96,7 @@ Primary areas:
 - Claude Code installation
 - Hook execution from real agent sessions
 - Native tool result interception in actual workflows
-- Multi-target compatibility for Gemini CLI, Qwen Code, Pi, and OpenCode when changed by the release
+- Multi-target compatibility for Antigravity, Gemini CLI, Qwen Code, Pi, and OpenCode when changed by the release
 
 ## Test environment matrix
 
@@ -115,6 +115,7 @@ Recommended before tagged release:
 Test according to release impact:
 
 - Claude Code: always
+- Antigravity: when install, hook, or MCP behavior changes
 - Gemini CLI: when install, hook, MCP, or native tool behavior changes
 - Qwen Code: when install, hook, MCP, or native tool behavior changes
 - Pi: when extension or post-tool behavior changes
@@ -220,7 +221,7 @@ Model router:
 - `ecotokens router on` writes the `UserPromptSubmit`, `SessionStart` and `SessionEnd` entries and six agent files; a second run leaves `settings.json` and the agents directory byte-identical
 - Third-party entries on the same three events survive `router on` and `router off`; a user-owned agent of a managed name is kept by both
 - `ecotokens uninstall` removes the router's session hooks as well
-- Also run the install and uninstall idempotence checks for Gemini CLI, Qwen Code, Pi and OpenCode, since `src/install.rs` is shared by every harness
+- Also run the install and uninstall idempotence checks for Antigravity, Gemini CLI, Qwen Code, Pi and OpenCode, since `src/install.rs` is shared by every harness
 
 Setup assistant (`ecotokens install` with no option):
 - On a terminal it opens; with any option, or with stdin/stdout not a terminal, it does not and `install` behaves as before (default target `claude`)
@@ -489,7 +490,7 @@ skill and whether the session id changes across `/clear` (the design does not de
 
 ### P1: test when related code changes
 
-- Gemini CLI, Qwen Code, Pi, OpenCode integrations
+- Antigravity, Gemini CLI, Qwen Code, Pi, OpenCode integrations
 - Duplicates detection
 - Abbreviations feature
 - MCP server behavior
