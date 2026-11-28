@@ -16,6 +16,7 @@ pub mod js;
 pub mod markdown;
 pub mod network;
 pub mod python;
+pub mod stream;
 
 #[cfg_attr(test, allow(unused_imports))]
 pub use cwd::project_root_for_cwd;
