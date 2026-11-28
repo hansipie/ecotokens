@@ -4,6 +4,7 @@ pub mod handler;
 pub mod post_handler;
 pub mod read_handler;
 pub use handler::handle;
+pub use handler::handle_antigravity;
 pub use handler::handle_codex;
 pub use handler::handle_gemini;
 pub use handler::handle_qwen;
