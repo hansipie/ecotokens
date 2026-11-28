@@ -800,20 +800,18 @@ fn cmd_filter(
 
     let start = std::time::Instant::now();
 
-    let output = std::process::Command::new(&args[0])
-        .args(&args[1..])
-        .output();
+    // stderr is forwarded live and unfiltered, but it reaches the model as
+    // stdout does: the runner masks it so a secret printed there is not
+    // leaked. stdout is captured whole for the filter pipeline (issue #89).
+    let mut child_cmd = std::process::Command::new(&args[0]);
+    child_cmd.args(&args[1..]);
+    let heartbeat = std::time::Duration::from_secs(settings.stream_heartbeat_secs);
+    let output =
+        filter::stream::run_streaming(child_cmd, Some(heartbeat), filter::stream::stderr_sink());
 
     let (raw, exit_code) = match output {
         Ok(o) => {
             let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
-            // stderr is forwarded unfiltered, but it reaches the model as
-            // stdout does: mask it so a secret printed there is not leaked.
-            let stderr = String::from_utf8_lossy(&o.stderr);
-            if !stderr.is_empty() {
-                let (masked, _) = masking::mask(&stderr);
-                eprint!("{masked}");
-            }
             let code = o.status.code().unwrap_or(1);
             (stdout, code)
         }
