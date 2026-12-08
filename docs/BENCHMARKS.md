@@ -1,60 +1,61 @@
 # Benchmarks
 
-Real-world token savings measured on a developer workstation running ecotokens over the **last month, from 2026-10-21 to 2026-11-20**.
+Real-world token savings measured on a developer workstation running ecotokens over the **last month, from 2026-11-08 to 2026-12-07**.
 
 ## Global Results
 
 | Metric | Value |
 |--------|-------|
-| Total hook executions | 15 746 |
-| Tokens before filtering | 51 510 307 |
-| Tokens after filtering | 10 224 568 |
-| **Tokens saved** | **41 285 739** |
-| **Overall reduction** | **80.2 %** |
-| Avg. reduction (when active) | 65.2 % |
-| Commands with savings | 8 396 / 15 746 (53.3 %) |
+| Total hook executions | 14 920 |
+| Tokens before filtering | 35 483 197 |
+| Tokens after filtering | 7 940 002 |
+| **Tokens saved** | **27 543 195** |
+| **Overall reduction** | **77.6 %** |
+| Avg. reduction (when active) | 60.3 % |
+| Commands with savings | 6 398 / 14 920 (42.9 %) |
 
-> Outputs that are too small to compress are returned as-is at zero overhead; they count in the executions but not in the savings. A single recursive `grep` over a data directory weighs 7.6 M tokens of the total; without it the month still reaches 76.7 %. For comparison, the whole history (2026-03-06 to 2026-11-20, 61 273 executions) reaches 85.0 %, and the last three months 77.3 %. Hermes tool results account for 70 % of this month's savings (28.9 M tokens), shell commands intercepted by the `PreToolUse` hook for 22 % (9.0 M).
+> Excluding the largest interception, the month's overall reduction is 77.2 %. The whole history (2026-03-06 to 2026-12-07, 68 882 executions) reaches 84.0 %, and the last three months reach 75.4 %. Hermes tool results account for 86 % of this month's savings (23.7 M tokens), Hermes terminal output for 5 % (1.5 M), and shell commands intercepted by the `PreToolUse` hook for 5 % (1.4 M).
 
 ## Savings by Command Family
 
 | Family | Executions | Tokens before | Tokens after | Saved | Reduction |
 |--------|-----------:|--------------:|-------------:|------:|----------:|
-| generic | 9 086 | 22 599 446 | 5 946 139 | **16 653 307** | 73.7 % |
-| fs | 2 299 | 15 676 790 | 2 184 544 | **13 492 246** | 86.1 % |
-| grep | 987 | 8 156 660 | 315 737 | **7 840 923** | 96.1 % |
-| python | 1 384 | 3 503 529 | 1 355 974 | **2 147 555** | 61.3 % |
-| native_read | 718 | 1 007 588 | 126 947 | **880 641** | 87.4 % |
-| git | 762 | 344 230 | 177 009 | **167 221** | 48.6 % |
-| gh | 89 | 59 711 | 11 483 | **48 228** | 80.8 % |
-| network | 60 | 90 304 | 46 666 | **43 638** | 48.3 % |
-| js | 231 | 38 917 | 30 864 | **8 053** | 20.7 % |
-| cargo | 124 | 31 539 | 27 612 | **3 927** | 12.5 % |
-| container | 5 | 1 461 | 1 461 | **0** | 0.0 % |
-| cpp | 1 | 132 | 132 | **0** | 0.0 % |
+| generic | 9 846 | 18 812 579 | 5 511 836 | **13 300 743** | 70.7 % |
+| fs | 1 270 | 13 000 640 | 1 115 764 | **11 884 876** | 91.4 % |
+| python | 893 | 1 685 811 | 610 197 | **1 075 614** | 63.8 % |
+| native_read | 655 | 971 016 | 133 916 | **837 100** | 86.2 % |
+| grep | 979 | 524 570 | 289 608 | **234 962** | 44.8 % |
+| git | 754 | 350 110 | 186 029 | **164 081** | 46.9 % |
+| network | 30 | 42 702 | 22 815 | **19 887** | 46.6 % |
+| js | 274 | 48 539 | 35 170 | **13 369** | 27.5 % |
+| gh | 165 | 38 782 | 27 115 | **11 667** | 30.1 % |
+| cpp | 2 | 1 666 | 771 | **895** | 53.7 % |
+| cargo | 52 | 6 782 | 6 781 | **1** | 0.0 % |
 
-**generic commands are the biggest win** over this period with 16 653 307 tokens saved. `grep` has the highest reduction (96.1 %). `cargo` drops from 90.3 % last month to 12.5 % because few large builds or test runs went through the hook this month (124 executions, 31 k tokens in total).
+The `generic` family saved the most tokens (13 300 743), and `fs` had the highest reduction (91.4 %). Across 52 executions, `cargo` saved one token, down from 3 927 in the previous published window.
 
 ## Processing Modes
 
 | Mode | Count | Description |
 |------|------:|-------------|
-| filtered | 8 210 | Output trimmed by a family-specific rule-based filter |
-| summarized | 7 348 | Output rewritten by the AI summarizer |
-| rewritten | 186 | Output transformed by the local text rewrite stage |
-| passthrough | 2 | Output returned unchanged |
+| summarized | 8 521 | No token reduction; builds with the `ai-summary` feature record these outputs under this label, whether or not a summary ran |
+| filtered | 6 278 | Output reduced by the filtering pipeline |
+| rewritten | 120 | Output transformed by the local text rewrite stage |
+| passthrough | 1 | Output passed through the hook |
 
 ## Top 5 Single-Command Savings
 
+Each command is listed once, with its best interception.
+
 | Command | Before | After | Saved | Reduction |
 |---------|-------:|------:|------:|----------:|
-| Recursive `grep -rniI` over a data directory, piped to `head -50` | 7 562 265 | 1 335 | **7 560 930** | 100.0 % |
 | Hermes `browser_exec` tool call | 616 901 | 1 015 | **615 886** | 99.8 % |
-| `claude plugin list`, `claude mcp list` and agent CLI checks | 53 898 | 442 | **53 456** | 99.2 % |
-| `gh pr view --json …` followed by `gh pr diff` | 47 420 | 1 263 | **46 157** | 97.3 % |
+| Python script inspecting JavaScript assets in an APK archive | 43 052 | 475 | **42 577** | 98.9 % |
+| `cat` of a background task log, then `git log` | 32 258 | 737 | **31 521** | 97.7 % |
 | Hermes `read_file` tool call | 26 972 | 916 | **26 056** | 96.6 % |
+| Series of `git grep` pattern checks over a source tree | 25 271 | 1 038 | **24 233** | 95.9 % |
 
-The largest single interception saved **7 560 930 tokens** from one command. The largest Git example (`git diff --stat` then `git diff` on three directories) saved **23 845 tokens**.
+The largest single interception saved **615 886 tokens**. The largest Git example (`git diff --stat` then `git diff` on three directories) saved **23 845 tokens**.
 
 ## Methodology
 
@@ -63,6 +64,8 @@ Metrics are recorded by the ecotokens hook in `~/.config/ecotokens/metrics.db`. 
 - `command_family` - detected from the command name
 - `mode` - `passthrough`, `filtered`, `summarized`, or `rewritten`
 - `duration_ms` - hook processing time for the interception
+
+The benchmark uses complete UTC dates and includes all recorded modes, including `rewritten`. The current `ecotokens gain --json` rollup excludes `rewritten` entries. Total savings are the difference between summed before and after counts. Overall and per-family reductions divide that difference by the corresponding before total. Commands with savings have a lower after count, and the active average uses their recorded `savings_pct` values.
 
 ## Session handoff hook latency
 
