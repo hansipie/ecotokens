@@ -231,6 +231,12 @@ Setup assistant (`ecotokens install` with no option):
 - With Ollama running, stopped, and absent: the badges, warnings and proposed models match; embedding models are offered only for semantic search
 - After the semantic search setting changes, the output reminds to run `ecotokens index`
 
+Reconfiguration (`ecotokens setup`):
+- Only installed harnesses are ticked and every feature shows its current state; confirming without a change, or quitting, leaves every file byte-identical
+- Unticking a harness removes only its ecotokens entries; third-party entries, the other harnesses and the shell completions survive
+- Turning auto-watch on adds the session hooks to the installed Claude Code and Qwen Code
+- With stdin or stdout not a terminal it exits 1 and writes nothing
+
 Hermes profiles:
 - `ecotokens uninstall --target hermes` removes the plugin from the root home and from every `profiles/<name>/`, and `ecotokens` from each `plugins.enabled`; other plugins and `disabled:` entries survive
 - `ecotokens doctor` names each profile that still holds the plugin, and reports harnesses with nothing installed as `OK not installed`

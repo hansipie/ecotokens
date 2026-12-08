@@ -119,6 +119,8 @@ ecotokens doctor    # diagnose the setup and list the harnesses it is installed 
 ecotokens gain      # interactive savings dashboard
 ```
 
+To change your choices later, run `ecotokens setup`: the same assistant opens on your current configuration.
+
 To remove ecotokens, run `ecotokens uninstall` (same `--target` values; for Claude Code it also removes the model
 router and the session handoff). The setup assistant's keys, per-agent details, the Hermes plugin activation, and
 other install options are in [`docs/installation.md`](docs/installation.md); ready-to-copy configuration snippets
@@ -144,6 +146,7 @@ It works only in Claude Code (terminal, or the Code tab of the desktop app), not
 | `ecotokens filter -- CMD [ARGS]` | Run a command and print its filtered output |
 | `ecotokens show ID` | Print the full output behind a filtered result (see below) |
 | `ecotokens search QUERY` | Search the indexed codebase (run `ecotokens index` first) |
+| `ecotokens setup` | Reconfigure ecotokens in the setup assistant |
 | `ecotokens config` | Show the current settings |
 | `ecotokens clear --older-than 30d` | Delete old recorded interceptions |
 | `ecotokens doctor` | Diagnose the setup |

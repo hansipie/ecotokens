@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ecotokens setup`**: reconfigures an existing installation in the setup assistant. It opens on the current state (installed harnesses, features, models), applies only what changed, and uninstalls ecotokens from a harness that is unticked, announced in the summary first. Confirming without a change or quitting writes nothing; without a terminal it exits with an error. `ecotokens install` is unchanged.
 - **Antigravity support**: `ecotokens install --target antigravity` (also part of `--target all` and the setup assistant) covers Antigravity CLI (`agy`), Antigravity 2.0 and Antigravity IDE through the shared `~/.gemini/config/` directory. It adds a `PreToolUse` hook on `run_command` in `hooks.json` (new `ecotokens hook-antigravity` command) and registers the MCP server in `mcp_config.json`. `uninstall --target antigravity` removes both and keeps third-party entries, `doctor` checks them, and `gain` records the savings under the `antigravity` agent. Native file-tool results are not filtered and auto-watch is not available, because Antigravity does not expose the hooks they need.
 - **Heartbeat for long-running commands**: while a command wrapped by `ecotokens filter` runs, a one-line status (elapsed time, lines of output, error lines, last line with secrets masked) is written to stderr every `stream_heartbeat_secs` seconds (new setting, default `20`; `0` turns it off). Commands that finish within the interval print nothing extra.
 
