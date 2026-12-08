@@ -1,4 +1,5 @@
-//! Full-screen setup assistant for `ecotokens install` (no option, on a terminal).
+//! Full-screen setup assistant for `ecotokens install` (no option, on a
+//! terminal) and `ecotokens setup`.
 //!
 //! Three steps: pick the harnesses, switch the features they support (and pick
 //! their models, the Jev key, the embedding provider), review a summary.
@@ -18,8 +19,8 @@ use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
 use crate::install_wizard::{
-    changes, AiSummary, Change, Choices, EmbedChoice, Feature, Harness, KeySource, OllamaStatus,
-    WizardContext, WizardPlan, DEFAULT_CANDLE_EMBED_MODEL,
+    changes, AiSummary, Change, Choices, EmbedChoice, Feature, Harness, KeySource, Mode,
+    OllamaStatus, WizardContext, WizardPlan, DEFAULT_CANDLE_EMBED_MODEL,
 };
 
 const ACCENT: Color = Color::Green;
@@ -135,7 +136,7 @@ impl InstallWizard {
         let chosen = self.chosen();
         Feature::ALL
             .into_iter()
-            .filter(|f| !f.harnesses(&chosen).is_empty())
+            .filter(|f| self.ctx.offers(*f, &chosen))
             .filter(|f| *f != Feature::JevLineSelect || self.is_on(Feature::Jev))
             .collect()
     }
@@ -154,6 +155,10 @@ impl InstallWizard {
 
     fn focused_feature(&self) -> Option<Feature> {
         self.offered().get(self.feature_cursor).copied()
+    }
+
+    fn setup(&self) -> bool {
+        self.ctx.mode == Mode::Setup
     }
 
     fn has_key(&self) -> bool {
@@ -319,7 +324,13 @@ impl InstallWizard {
                     self.selected = [!all; 8];
                 } else if next {
                     if self.chosen().is_empty() {
-                        self.notice = Some("Select at least one harness (space).".into());
+                        self.notice = Some(match self.ctx.mode {
+                            Mode::Install => "Select at least one harness (space).".into(),
+                            Mode::Setup => {
+                                "Keep at least one, or run `ecotokens uninstall --target all`."
+                                    .into()
+                            }
+                        });
                     } else {
                         self.step = Step::Features;
                         self.feature_cursor = 0;
@@ -550,7 +561,9 @@ impl InstallWizard {
                 Span::raw(" "),
                 Span::styled(format!("{:<14}", h.label()), label_style),
             ];
-            if st.installed {
+            if st.installed && !self.selected[i] && self.setup() {
+                spans.push(Self::badge("will be uninstalled", BAD));
+            } else if st.installed {
                 spans.push(Self::badge("installed", ACCENT));
             } else if st.detected {
                 spans.push(Self::badge("detected", INFO));
@@ -667,18 +680,28 @@ impl InstallWizard {
     fn render_summary(&self, f: &mut Frame, area: Rect) {
         let plan = self.plan();
         let key = |k: &str| Span::styled(format!("   {k:<23}"), Style::default().fg(INFO));
-        let names: Vec<&str> = plan.harnesses.iter().map(|h| h.label()).collect();
-        let mut lines = vec![
-            Line::raw(""),
-            Line::from(vec![
-                key("Install for"),
-                Span::styled(
-                    names.join(", "),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::raw(""),
-        ];
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let (kept, added): (Vec<Harness>, Vec<Harness>) = if self.setup() {
+            let installed = self.ctx.installed_harnesses();
+            plan.harnesses.iter().partition(|h| installed.contains(h))
+        } else {
+            (Vec::new(), plan.harnesses.clone())
+        };
+        let mut lines = vec![Line::raw("")];
+        for (title, list, style) in [
+            ("Installed for", &kept, bold),
+            ("Install for", &added, bold),
+            ("Uninstall from", &plan.remove, bold.fg(BAD)),
+        ] {
+            if !list.is_empty() {
+                let names: Vec<&str> = list.iter().map(|h| h.label()).collect();
+                lines.push(Line::from(vec![
+                    key(title),
+                    Span::styled(names.join(", "), style),
+                ]));
+            }
+        }
+        lines.push(Line::raw(""));
         for row in changes(&self.ctx, &plan) {
             let (text, style) = match row.change {
                 Change::TurnOn => (
@@ -702,10 +725,12 @@ impl InstallWizard {
             }
             lines.push(Line::from(spans));
         }
-        f.render_widget(
-            Paragraph::new(lines).block(Self::panel("Ready to install")),
-            area,
-        );
+        let title = if self.setup() {
+            "Ready to apply"
+        } else {
+            "Ready to install"
+        };
+        f.render_widget(Paragraph::new(lines).block(Self::panel(title)), area);
     }
 
     fn warn_line(text: String) -> Line<'static> {
@@ -809,8 +834,14 @@ impl InstallWizard {
                 }
             }
             Step::Summary => {
-                lines.push(Line::raw("Nothing is written until you press Enter."));
                 let plan = self.plan();
+                if self.setup() && plan.only_changes(&self.ctx).is_none() {
+                    lines.push(Line::raw(
+                        "No change: Enter closes without writing anything.",
+                    ));
+                } else {
+                    lines.push(Line::raw("Nothing is written until you press Enter."));
+                }
                 if plan.router == Some(true) {
                     lines.push(Self::warn_line(
                         "With the router on, each message is sent (secrets masked) to TypeSafe."
@@ -894,7 +925,8 @@ impl InstallWizard {
                     hints.extend([("enter", "next"), ("esc", "back"), ("q", "quit")]);
                 }
                 Step::Summary => {
-                    hints.extend([("enter", "install"), ("esc", "back"), ("q", "quit")])
+                    let enter = if self.setup() { "apply" } else { "install" };
+                    hints.extend([("enter", enter), ("esc", "back"), ("q", "quit")])
                 }
             }
         }
@@ -1372,6 +1404,53 @@ mod tests {
         );
         press(&mut w, &[Enter, Enter]);
         assert_eq!(applied(&w).embed, None, "back to the current setting");
+    }
+
+    // ── `ecotokens setup` ────────────────────────────────────────────────────
+
+    fn setup_ctx() -> WizardContext {
+        WizardContext {
+            mode: Mode::Setup,
+            ..with_ollama(&["qwen3:4b"])
+        }
+    }
+
+    #[test]
+    fn setup_starts_from_the_current_state_and_reports_no_change() {
+        let mut w = InstallWizard::new(setup_ctx());
+        assert_eq!(w.chosen(), vec![Harness::Claude], "Hermes is only detected");
+        press(&mut w, &[Enter]);
+        assert!(!w.is_on(Feature::AiSummary), "not proposed, unlike install");
+        press(&mut w, &[Enter]);
+        let s = screen(&w);
+        assert!(s.contains("Ready to apply"), "{s}");
+        assert!(s.contains("Installed for"), "{s}");
+        assert!(s.contains("No change"), "{s}");
+        press(&mut w, &[Enter]);
+        assert_eq!(applied(&w).only_changes(&setup_ctx()), None);
+    }
+
+    #[test]
+    fn setup_announces_the_harness_it_uninstalls() {
+        let mut c = setup_ctx();
+        c.harnesses[1].installed = true; // Gemini CLI
+        let mut w = InstallWizard::new(c);
+        press(&mut w, &[Char(' ')]);
+        assert!(screen(&w).contains(" will be uninstalled "));
+        press(&mut w, &[Enter, Enter]);
+        let s = screen(&w);
+        assert!(s.contains("Uninstall from         Claude Code"), "{s}");
+        assert!(!s.contains("No change"), "{s}");
+        press(&mut w, &[Enter]);
+        assert_eq!(applied(&w).remove, vec![Harness::Claude]);
+    }
+
+    #[test]
+    fn setup_refuses_to_untick_every_harness() {
+        let mut w = InstallWizard::new(setup_ctx());
+        press(&mut w, &[Char(' '), Enter]);
+        assert_eq!(w.step(), Step::Harnesses);
+        assert!(screen(&w).contains("ecotokens uninstall --target all"));
     }
 
     #[test]

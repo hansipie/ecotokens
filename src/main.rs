@@ -182,6 +182,8 @@ enum Commands {
         #[arg(long)]
         enable_plugin: bool,
     },
+    /// Reconfigure ecotokens in the full-screen setup assistant (needs a terminal)
+    Setup,
     /// Remove ecotokens hook from ~/.claude/settings.json, ~/.gemini/config/hooks.json, ~/.gemini/settings.json, ~/.qwen/settings.json, ~/.pi/agent/extensions/, ~/.hermes/plugins/, ~/.codex/plugins/, or ~/.config/opencode/plugins/
     Uninstall {
         /// Target to uninstall from: claude, antigravity, gemini, qwen, pi, hermes, codex, opencode, or all (default: claude)
@@ -1921,23 +1923,67 @@ fn wizard_key_source() -> install_wizard::KeySource {
     }
 }
 
-/// `ecotokens install` with no option on a terminal: ask, then apply through
-/// the regular install, `auto-watch`, `router` and `handoff` code paths.
-fn cmd_install_wizard() {
-    use config::settings::EmbedProvider;
-    use install_wizard::{AiSummary, EmbedChoice, Harness};
+/// Whether a full-screen assistant can run: both ends are a terminal.
+fn is_interactive() -> bool {
+    std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stdout())
+}
 
+/// `ecotokens setup`: the assistant on the current configuration.
+fn cmd_setup() {
+    if !is_interactive() {
+        eprintln!(
+            "setup error: `ecotokens setup` needs an interactive terminal. \
+             In scripts, use `ecotokens install --target ...` and `ecotokens config`."
+        );
+        std::process::exit(1);
+    }
+    cmd_install_wizard(install_wizard::Mode::Setup);
+}
+
+/// `ecotokens install` with no option on a terminal, or `ecotokens setup`:
+/// ask, then apply through the regular install, uninstall, `auto-watch`,
+/// `router` and `handoff` code paths.
+fn cmd_install_wizard(mode: install_wizard::Mode) {
+    use config::settings::EmbedProvider;
+    use install_wizard::{AiSummary, EmbedChoice, Harness, Mode};
+
+    let setup = mode == Mode::Setup;
+    let name = if setup { "setup" } else { "install" };
     let settings = config::Settings::load();
+    let harnesses = wizard_harness_states();
+    let is_installed = |h: Harness| {
+        Harness::ALL
+            .iter()
+            .zip(harnesses)
+            .any(|(x, st)| *x == h && st.installed)
+    };
+    // `uninstall` drops the router and handoff hooks but keeps their settings:
+    // after a plain reinstall only the hook tells whether they really run.
+    let claude_settings = default_settings_path();
+    let hook_in_place = |check: fn(&Path) -> bool| {
+        !setup || !is_installed(Harness::Claude) || check(&claude_settings)
+    };
     let ctx = install_wizard::WizardContext {
-        harnesses: wizard_harness_states(),
+        mode,
+        harnesses,
         auto_watch: settings.auto_watch,
-        router_enabled: settings.router_enabled,
-        handoff_enabled: settings.handoff_enabled,
+        router_enabled: settings.router_enabled && hook_in_place(install::is_prompt_hook_installed),
+        handoff_enabled: settings.handoff_enabled
+            && hook_in_place(install::is_handoff_hook_installed),
+        hermes_plugin_enabled: setup
+            && is_installed(Harness::Hermes)
+            && install::default_hermes_config_path()
+                .is_some_and(|p| install::is_hermes_plugin_enabled_in_config(&p)),
         jev_key: wizard_key_source(),
         jev_enabled: settings.jev_enabled,
         jev_line_select: settings.jev_line_select_enabled,
         ai_summary_enabled: settings.ai_summary_enabled,
-        ai_summary_model: settings.ai_summary_model.clone(),
+        // On without a model means the default one: show it as current.
+        ai_summary_model: settings.ai_summary_model.clone().or_else(|| {
+            (setup && settings.ai_summary_enabled)
+                .then(|| install_wizard::DEFAULT_AI_SUMMARY_MODEL.to_string())
+        }),
         rewrite_auto: settings.rewrite_auto_enabled,
         rewrite_model: settings.rewrite_model.clone(),
         embed: match &settings.embed_provider {
@@ -1966,12 +2012,12 @@ fn cmd_install_wizard() {
     // the install output prints on the normal terminal.
     let exit = {
         if let Err(e) = enable_raw_mode() {
-            eprintln!("install error: cannot enable raw mode: {e}");
+            eprintln!("{name} error: cannot enable raw mode: {e}");
             std::process::exit(1);
         }
         let _guard = TerminalGuard::stdout();
         if let Err(e) = std::io::stdout().execute(EnterAlternateScreen) {
-            eprintln!("install error: cannot enter the alternate screen: {e}");
+            eprintln!("{name} error: cannot enter the alternate screen: {e}");
             std::process::exit(1);
         }
         // Bracketed paste delivers a pasted API key as one event.
@@ -1988,10 +2034,27 @@ fn cmd_install_wizard() {
             return;
         }
         Err(e) => {
-            eprintln!("install error: {e}");
+            eprintln!("{name} error: {e}");
             std::process::exit(1);
         }
     };
+    let plan = if setup {
+        match plan.only_changes(&ctx) {
+            Some(diff) => diff,
+            None => {
+                println!("No change: the configuration was left as is.");
+                return;
+            }
+        }
+    } else {
+        plan
+    };
+
+    // The completion script stays: at least one harness is kept.
+    for h in &plan.remove {
+        uninstall_target(h.target());
+        println!();
+    }
 
     // Auto-watch first: the harness install adds the session hooks only when
     // the setting is already on.
@@ -2011,7 +2074,19 @@ fn cmd_install_wizard() {
         _ => (false, None),
     };
     let targets: Vec<&str> = plan.harnesses.iter().map(|h| h.target()).collect();
-    cmd_install_targets(&targets, ai_on, ai_model, plan.hermes_enable_plugin);
+    if !targets.is_empty() {
+        cmd_install_targets(&targets, ai_on, ai_model, plan.hermes_enable_plugin);
+    } else if let Some(model) = ai_model {
+        // `setup` with no harness to write to.
+        let mut s = config::Settings::load();
+        s.ai_summary_enabled = true;
+        s.ai_summary_model = Some(model.clone());
+        if let Err(e) = s.save() {
+            eprintln!("failed to save config: {e}");
+            std::process::exit(1);
+        }
+        println!("AI summary: ON ({model})");
+    }
 
     if plan.ai_summary == Some(AiSummary::Off) {
         let mut s = config::Settings::load();
@@ -2025,27 +2100,24 @@ fn cmd_install_wizard() {
 
     // Jev key first: `router on` below warns when it is missing.
     if let Some(key) = plan.jev_api_key.as_deref() {
-        let name = crate::jev::API_KEY_ENV;
+        let var = crate::jev::API_KEY_ENV;
         let Some(path) = config::env_file::env_file_path() else {
-            eprintln!("install error: cannot locate the configuration directory");
+            eprintln!("{name} error: cannot locate the configuration directory");
             std::process::exit(1);
         };
         // Written to a mode-600 temporary file, then renamed over the target.
-        if let Err(e) = config::env_file::set_value(&path, name, key) {
-            eprintln!(
-                "install error: cannot save {name} to {}: {e}",
-                path.display()
-            );
+        if let Err(e) = config::env_file::set_value(&path, var, key) {
+            eprintln!("{name} error: cannot save {var} to {}: {e}", path.display());
             std::process::exit(1);
         }
         println!("\nJev API key saved to {} (mode 600).", path.display());
         if ctx.jev_key == install_wizard::KeySource::Shell {
             println!(
-                "  note: your shell also exports {name}; that value keeps winning over the file."
+                "  note: your shell also exports {var}; that value keeps winning over the file."
             );
         } else {
             // Single-threaded here; lets the router setup below see the key.
-            std::env::set_var(name, key);
+            std::env::set_var(var, key);
         }
     }
 
@@ -2123,7 +2195,8 @@ fn cmd_install_wizard() {
         println!("\nauto-watch: {}", if on { "ON" } else { "OFF" });
     }
 
-    if plan.has(Harness::Claude) {
+    // Both are only ever set when Claude Code is chosen.
+    if plan.router.is_some() || plan.handoff.is_some() {
         let settings_path = default_settings_path();
         // "Yes" always (re)installs, which also repairs a feature kept on;
         // "no" acts only when the feature was on.
@@ -2176,6 +2249,13 @@ fn cmd_install_wizard() {
 }
 
 fn cmd_uninstall(target: String) {
+    uninstall_target(&target);
+    post_uninstall_completions(&mut false);
+}
+
+/// Remove ecotokens from `target` (a `--target` value, `all` included), leaving
+/// the shell completions. Shared by `uninstall` and `setup`.
+fn uninstall_target(target: &str) {
     let claude_path = default_settings_path();
     let claude_json = default_claude_json_path();
     let gemini_path = install::default_gemini_settings_path();
@@ -2185,14 +2265,14 @@ fn cmd_uninstall(target: String) {
     let hermes_home = install::default_hermes_home();
     let codex_plugin_dir = install::default_codex_plugin_dir();
 
-    let uninstall_claude = matches!(target.as_str(), "claude" | "all");
-    let uninstall_antigravity = matches!(target.as_str(), "antigravity" | "all");
-    let uninstall_gemini = matches!(target.as_str(), "gemini" | "all");
-    let uninstall_qwen = matches!(target.as_str(), "qwen" | "all");
-    let uninstall_pi = matches!(target.as_str(), "pi" | "all");
-    let uninstall_hermes = matches!(target.as_str(), "hermes" | "all");
-    let uninstall_codex = matches!(target.as_str(), "codex" | "all");
-    let uninstall_opencode = matches!(target.as_str(), "opencode" | "all");
+    let uninstall_claude = matches!(target, "claude" | "all");
+    let uninstall_antigravity = matches!(target, "antigravity" | "all");
+    let uninstall_gemini = matches!(target, "gemini" | "all");
+    let uninstall_qwen = matches!(target, "qwen" | "all");
+    let uninstall_pi = matches!(target, "pi" | "all");
+    let uninstall_hermes = matches!(target, "hermes" | "all");
+    let uninstall_codex = matches!(target, "codex" | "all");
+    let uninstall_opencode = matches!(target, "opencode" | "all");
 
     if !uninstall_claude
         && !uninstall_antigravity
@@ -2541,8 +2621,6 @@ fn cmd_uninstall(target: String) {
             }
         }
     }
-
-    post_uninstall_completions(&mut first_section);
 }
 
 fn cmd_handoff(action: HandoffAction) {
@@ -4804,10 +4882,8 @@ fn main() {
             // script/CI context, keeps the direct behaviour (default: claude).
             let no_option =
                 target.is_none() && !ai_summary && ai_summary_model.is_none() && !enable_plugin;
-            let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin())
-                && std::io::IsTerminal::is_terminal(&std::io::stdout());
-            if no_option && interactive {
-                cmd_install_wizard();
+            if no_option && is_interactive() {
+                cmd_install_wizard(install_wizard::Mode::Install);
             } else {
                 cmd_install(
                     target.unwrap_or_else(|| "claude".to_string()),
@@ -4817,6 +4893,7 @@ fn main() {
                 );
             }
         }
+        Commands::Setup => cmd_setup(),
         Commands::Uninstall { target } => cmd_uninstall(target),
         Commands::Config {
             json,

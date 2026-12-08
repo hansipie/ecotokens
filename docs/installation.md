@@ -45,6 +45,21 @@ Keys: `↑↓` (or `j`/`k`) move, `space` toggles, `enter` goes to the next step
 
 Passing any option (`--target`, `--ai-summary`, `--ai-summary-model`, `--enable-plugin`), or running without a terminal (scripts, CI), skips the assistant and installs directly, with `claude` as the default target. The sections below describe that direct mode.
 
+### Reconfigure
+
+```bash
+ecotokens setup
+```
+
+`setup` opens the same assistant to change an existing installation. It differs from `install` in four ways:
+
+- It starts from the current configuration: only the harnesses ecotokens is installed for are ticked, and AI summary is not proposed when it is off. If nothing is installed yet, the harnesses are preselected as for `install`.
+- Only the differences are applied. Confirming without a change writes nothing; to repair hooks, use `ecotokens install`.
+- Unticking an installed harness uninstalls ecotokens from it, as `ecotokens uninstall --target <harness>` does (the shell completions are kept). The harness list and the summary show it before you confirm. At least one harness must stay ticked; use `ecotokens uninstall --target all` to remove everything.
+- Without a terminal it exits with code 1 and changes nothing.
+
+"Enable Hermes plugin" is listed only when the plugin is not enabled yet in `~/.hermes/config.yaml`.
+
 ## Per-agent setup
 
 > Ready-to-copy configuration snippets for all supported integrations: [`docs/example-configs.md`](example-configs.md).

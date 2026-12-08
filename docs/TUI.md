@@ -14,7 +14,7 @@ ecotokens ships several interactive terminal views built with [ratatui](https://
 | [Outline](#outline) | `ecotokens outline <path>` | Source files (tree-sitter) | `src/tui/outline.rs` |
 | [Trace](#trace) | `ecotokens trace callers\|callees <symbol>` | Tantivy index | `src/tui/trace.rs` |
 | [Watch](#watch) | `ecotokens watch` | Tantivy index + file watcher | `src/tui/watch.rs`, `src/tui/progress.rs` |
-| [Setup assistant](#setup-assistant) | `ecotokens install` (no option) | Settings, harness config files, Ollama, `.env` | `src/tui/install.rs`, `src/install_wizard.rs` |
+| [Setup assistant](#setup-assistant) | `ecotokens install` (no option), `ecotokens setup` | Settings, harness config files, Ollama, `.env` | `src/tui/install.rs`, `src/install_wizard.rs` |
 
 ### Common behavior
 
@@ -255,6 +255,8 @@ The render functions take a `ratatui::Frame`, so they are unit-tested against a 
 ## Setup assistant
 
 Launched by `ecotokens install` with no option when stdin and stdout are terminals. With any option, or without a terminal, `install` runs directly instead. Nothing is written while the assistant is open: when you confirm, the screen closes and the regular install, `router`, `handoff` and `auto-watch` code paths apply the plan, printing their usual output.
+
+`ecotokens setup` opens the same screen on the current configuration and applies only the differences (see [Reconfigure](installation.md#reconfigure)). An installed harness that is unticked gets a red `will be uninstalled` badge, and the summary separates `Installed for`, `Install for` and `Uninstall from`.
 
 ### Layout
 

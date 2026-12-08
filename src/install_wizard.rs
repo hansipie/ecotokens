@@ -1,7 +1,7 @@
-//! Model of the `ecotokens install` setup assistant.
+//! Model of the setup assistant (`ecotokens install` and `ecotokens setup`).
 //!
-//! The assistant runs only when `install` is called with no option on a
-//! terminal. This module holds what it is about — the harnesses, the features
+//! The assistant runs when `install` is called with no option on a terminal,
+//! and for `setup`, which reconfigures an existing installation ([`Mode`]). This module holds what it is about — the harnesses, the features
 //! each of them supports, the starting state and the resulting [`WizardPlan`]
 //! — and the one probe it needs ([`detect_ollama`]). The interactive screen
 //! lives in `tui::install`; applying the plan is left to the caller, which
@@ -389,10 +389,13 @@ impl Feature {
         }
     }
 
-    /// Starting value of the switch: the current state, except that AI
-    /// summary is proposed when Ollama is running with a text model.
+    /// Starting value of the switch: the current state, except that `install`
+    /// proposes AI summary when Ollama is running with a text model.
     pub fn proposed(self, ctx: &WizardContext) -> bool {
-        self.current(ctx) || (self == Feature::AiSummary && !ctx.ollama.text_models().is_empty())
+        self.current(ctx)
+            || (ctx.mode == Mode::Install
+                && self == Feature::AiSummary
+                && !ctx.ollama.text_models().is_empty())
     }
 
     /// A warning to show next to the feature, if any, given what is chosen.
@@ -472,14 +475,28 @@ pub struct HarnessState {
     pub installed: bool,
 }
 
+/// Which command opened the assistant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// `ecotokens install`: proposes detected harnesses, only ever adds them.
+    #[default]
+    Install,
+    /// `ecotokens setup`: starts from what is installed, applies only the
+    /// differences, and uninstalls the harnesses that are unticked.
+    Setup,
+}
+
 /// Current state the assistant starts from; every choice defaults to it.
 #[derive(Debug, Clone)]
 pub struct WizardContext {
+    pub mode: Mode,
     /// One entry per [`Harness::ALL`] item, in the same order.
     pub harnesses: [HarnessState; 8],
     pub auto_watch: bool,
     pub router_enabled: bool,
     pub handoff_enabled: bool,
+    /// The Hermes plugin is already enabled: no need to offer enabling it.
+    pub hermes_plugin_enabled: bool,
     /// Where `TYPESAFE_API_KEY` comes from (the router and Jev need it).
     pub jev_key: KeySource,
     pub jev_enabled: bool,
@@ -496,10 +513,12 @@ pub struct WizardContext {
 impl Default for WizardContext {
     fn default() -> Self {
         WizardContext {
+            mode: Mode::Install,
             harnesses: Default::default(),
             auto_watch: false,
             router_enabled: false,
             handoff_enabled: false,
+            hermes_plugin_enabled: false,
             jev_key: KeySource::Missing,
             jev_enabled: false,
             jev_line_select: false,
@@ -516,8 +535,29 @@ impl Default for WizardContext {
 pub use crate::config::settings::DEFAULT_CANDLE_EMBED_MODEL;
 
 impl WizardContext {
+    /// Harnesses ecotokens is installed for.
+    pub fn installed_harnesses(&self) -> Vec<Harness> {
+        Harness::ALL
+            .iter()
+            .zip(self.harnesses.iter())
+            .filter(|(_, st)| st.installed)
+            .map(|(h, _)| *h)
+            .collect()
+    }
+
+    /// Whether `f` is worth showing for the chosen harnesses.
+    pub fn offers(&self, f: Feature, chosen: &[Harness]) -> bool {
+        !f.harnesses(chosen).is_empty()
+            && !(f == Feature::HermesEnablePlugin && self.hermes_plugin_enabled)
+    }
+
     /// Harnesses preselected: those installed or detected, else Claude Code.
+    /// `setup` keeps to the installed ones, unless there are none yet.
     pub fn default_harnesses(&self) -> Vec<Harness> {
+        let installed = self.installed_harnesses();
+        if self.mode == Mode::Setup && !installed.is_empty() {
+            return installed;
+        }
         let picked: Vec<Harness> = Harness::ALL
             .iter()
             .zip(self.harnesses.iter())
@@ -588,6 +628,8 @@ pub enum AiSummary {
 #[derive(Clone, PartialEq, Eq)]
 pub struct WizardPlan {
     pub harnesses: Vec<Harness>,
+    /// Installed harnesses that were unticked (`setup` only).
+    pub remove: Vec<Harness>,
     pub auto_watch: Option<bool>,
     pub router: Option<bool>,
     pub handoff: Option<bool>,
@@ -614,6 +656,7 @@ impl std::fmt::Debug for WizardPlan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WizardPlan")
             .field("harnesses", &self.harnesses)
+            .field("remove", &self.remove)
             .field("auto_watch", &self.auto_watch)
             .field("router", &self.router)
             .field("handoff", &self.handoff)
@@ -642,7 +685,15 @@ impl WizardPlan {
         is_on: impl Fn(Feature) -> bool,
         c: &Choices,
     ) -> Self {
-        let offered = |f: Feature| !f.harnesses(&harnesses).is_empty();
+        let offered = |f: Feature| ctx.offers(f, &harnesses);
+        let remove = match ctx.mode {
+            Mode::Install => Vec::new(),
+            Mode::Setup => ctx
+                .installed_harnesses()
+                .into_iter()
+                .filter(|h| !harnesses.contains(h))
+                .collect(),
+        };
         let pick = |f: Feature| offered(f).then(|| is_on(f));
         let ai_summary = match pick(Feature::AiSummary) {
             Some(true) => {
@@ -705,12 +756,64 @@ impl WizardPlan {
                 .map(str::to_string),
             ai_summary,
             embed,
+            remove,
             harnesses,
         }
     }
 
-    pub fn has(&self, h: Harness) -> bool {
-        self.harnesses.contains(&h)
+    /// `setup`: keep only what differs from the current state. `harnesses`
+    /// becomes the ones to write to, and a setting left as it was becomes
+    /// `None`; `None` overall means there is nothing to do.
+    pub fn only_changes(&self, ctx: &WizardContext) -> Option<Self> {
+        fn changed<T: Clone + PartialEq>(new: &Option<T>, old: &Option<T>) -> Option<T> {
+            new.clone().filter(|_| new != old)
+        }
+        let installed = ctx.installed_harnesses();
+        let now = Self::from_choices(ctx, installed.clone(), |f| f.proposed(ctx), &ctx.choices());
+        let auto_watch = changed(&self.auto_watch, &now.auto_watch);
+        let harnesses = self
+            .harnesses
+            .iter()
+            .copied()
+            .filter(|h| {
+                !installed.contains(h)
+                    // The harness install is what adds the session hooks.
+                    || (auto_watch == Some(true)
+                        && matches!(h, Harness::Claude | Harness::Qwen))
+                    || (self.hermes_enable_plugin && *h == Harness::Hermes)
+            })
+            .collect();
+        let diff = WizardPlan {
+            harnesses,
+            remove: self.remove.clone(),
+            auto_watch,
+            router: changed(&self.router, &now.router),
+            handoff: changed(&self.handoff, &now.handoff),
+            hermes_enable_plugin: self.hermes_enable_plugin,
+            jev: changed(&self.jev, &now.jev),
+            jev_line_select: changed(&self.jev_line_select, &now.jev_line_select),
+            jev_api_key: self.jev_api_key.clone(),
+            ai_summary: changed(&self.ai_summary, &now.ai_summary),
+            embed: changed(&self.embed, &now.embed),
+            rewrite_auto: changed(&self.rewrite_auto, &now.rewrite_auto),
+            rewrite_model: changed(&self.rewrite_model, &now.rewrite_model),
+        };
+        let nothing = WizardPlan {
+            harnesses: Vec::new(),
+            remove: Vec::new(),
+            auto_watch: None,
+            router: None,
+            handoff: None,
+            hermes_enable_plugin: false,
+            jev: None,
+            jev_line_select: None,
+            jev_api_key: None,
+            ai_summary: None,
+            embed: None,
+            rewrite_auto: None,
+            rewrite_model: None,
+        };
+        (diff != nothing).then_some(diff)
     }
 }
 
@@ -759,10 +862,7 @@ pub fn changes(ctx: &WizardContext, plan: &WizardPlan) -> Vec<SummaryRow> {
             push(f.label(), flip(f.current(ctx), on), None);
         }
     }
-    if !Feature::HermesEnablePlugin
-        .harnesses(&plan.harnesses)
-        .is_empty()
-    {
+    if ctx.offers(Feature::HermesEnablePlugin, &plan.harnesses) {
         let c = if plan.hermes_enable_plugin {
             Change::TurnOn
         } else {
@@ -851,6 +951,105 @@ mod tests {
 
     fn choices(ctx: &WizardContext) -> Choices {
         ctx.choices()
+    }
+
+    /// `setup` on a machine where `installed` is in place.
+    fn setup_ctx(installed: &[Harness]) -> WizardContext {
+        let mut ctx = WizardContext {
+            mode: Mode::Setup,
+            ..Default::default()
+        };
+        for (h, st) in Harness::ALL.iter().zip(ctx.harnesses.iter_mut()) {
+            st.installed = installed.contains(h);
+            st.detected = true;
+        }
+        ctx
+    }
+
+    /// What `setup` applies for these harnesses when `flip` is toggled.
+    fn setup_diff(
+        ctx: &WizardContext,
+        harnesses: &[Harness],
+        flip: Option<Feature>,
+    ) -> Option<WizardPlan> {
+        let is_on = |f: Feature| f.proposed(ctx) ^ (Some(f) == flip);
+        WizardPlan::from_choices(ctx, harnesses.to_vec(), is_on, &ctx.choices()).only_changes(ctx)
+    }
+
+    #[test]
+    fn setup_without_a_change_does_nothing() {
+        let mut ctx = setup_ctx(&[Harness::Claude, Harness::Hermes]);
+        ctx.ollama = running(&["qwen3:4b"]);
+        assert_eq!(ctx.default_harnesses(), [Harness::Claude, Harness::Hermes]);
+        assert_eq!(setup_diff(&ctx, &ctx.default_harnesses(), None), None);
+
+        ctx.auto_watch = true;
+        ctx.router_enabled = true;
+        ctx.handoff_enabled = true;
+        ctx.hermes_plugin_enabled = true;
+        ctx.jev_enabled = true;
+        ctx.jev_line_select = true;
+        ctx.ai_summary_enabled = true;
+        ctx.ai_summary_model = Some("mistral".into());
+        ctx.embed = EmbedChoice::Ollama("bge-m3".into());
+        ctx.rewrite_auto = true;
+        ctx.rewrite_model = Some(String::new());
+        assert_eq!(setup_diff(&ctx, &ctx.default_harnesses(), None), None);
+        assert!(!ctx.offers(Feature::HermesEnablePlugin, &[Harness::Hermes]));
+    }
+
+    #[test]
+    fn setup_applies_only_the_toggled_feature() {
+        let ctx = setup_ctx(&[Harness::Claude, Harness::Gemini]);
+        let all = ctx.default_harnesses();
+        let diff = setup_diff(&ctx, &all, Some(Feature::Jev)).unwrap();
+        assert_eq!(diff.jev, Some(true));
+        assert!(diff.harnesses.is_empty() && diff.remove.is_empty());
+        assert_eq!((diff.router, diff.handoff), (None, None));
+        assert_eq!((diff.auto_watch, diff.rewrite_auto), (None, None));
+
+        // Auto-watch needs the session hooks the Claude Code install adds.
+        let diff = setup_diff(&ctx, &all, Some(Feature::AutoWatch)).unwrap();
+        assert_eq!(diff.auto_watch, Some(true));
+        assert_eq!(diff.harnesses, [Harness::Claude]);
+    }
+
+    #[test]
+    fn setup_turns_features_off() {
+        let mut ctx = setup_ctx(&[Harness::Claude]);
+        ctx.router_enabled = true;
+        ctx.ai_summary_enabled = true;
+        let off = |f| setup_diff(&ctx, &[Harness::Claude], Some(f)).unwrap();
+        assert_eq!(off(Feature::Router).router, Some(false));
+        assert_eq!(off(Feature::AiSummary).ai_summary, Some(AiSummary::Off));
+        assert_eq!(off(Feature::Embeddings).embed, Some(EmbedChoice::None));
+    }
+
+    #[test]
+    fn setup_adds_and_removes_harnesses() {
+        let mut ctx = setup_ctx(&[Harness::Gemini, Harness::Pi]);
+        ctx.router_enabled = true;
+        let diff = setup_diff(&ctx, &[Harness::Claude, Harness::Pi], None).unwrap();
+        assert_eq!(diff.harnesses, [Harness::Claude]);
+        assert_eq!(diff.remove, [Harness::Gemini]);
+        assert_eq!(diff.router, Some(true), "comes with Claude Code");
+    }
+
+    #[test]
+    fn setup_with_nothing_installed_proposes_like_install() {
+        let ctx = setup_ctx(&[]);
+        assert_eq!(ctx.default_harnesses(), Harness::ALL);
+        let diff = setup_diff(&ctx, &[Harness::Claude], None).unwrap();
+        assert_eq!(diff.harnesses, [Harness::Claude]);
+        assert!(diff.remove.is_empty());
+    }
+
+    #[test]
+    fn install_never_removes_a_harness() {
+        let mut ctx = setup_ctx(&[Harness::Claude, Harness::Pi]);
+        ctx.mode = Mode::Install;
+        let plan = WizardPlan::from_choices(&ctx, vec![Harness::Pi], |_| false, &ctx.choices());
+        assert!(plan.remove.is_empty());
     }
 
     #[test]
