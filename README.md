@@ -11,16 +11,16 @@
 
 # ecotokens saves real AI coding context
 
-On one developer workstation, ecotokens recorded **61 273 hook executions** between **2026-03-06 and 2026-11-20**. The result: **180 666 774 tokens before filtering**, **27 187 696 tokens after filtering**, and **153 479 078 tokens saved**. That is an **85.0% overall reduction** across real shell commands and native tool results. Over the last month alone (2026-10-21 to 2026-11-20), 15 746 executions saved 41 285 739 tokens, an 80.2% reduction.
+On one developer workstation, ecotokens recorded **68 882 hook executions** between **2026-03-06 and 2026-12-07**. The result was **189 615 933 tokens before filtering**, **30 322 189 tokens after filtering**, and **159 293 744 tokens saved**. That is an **84.0% overall reduction** across real shell commands and native tool results. Over the last month alone (2026-11-08 to 2026-12-07), 14 920 executions saved 27 543 195 tokens, a 77.6% reduction.
 
 | Real-world metric | Value |
 |-------------------|------:|
-| Hook executions measured | 61 273 |
-| Tokens saved | **153 479 078** |
-| Overall reduction | **85.0%** |
-| Commands with savings | 23 939 / 61 273, or 39.1% |
-| Biggest command family | `grep`, with 64 689 640 tokens saved |
-| Last month (2026-10-21 to 2026-11-20) | 41 285 739 tokens saved, 80.2% |
+| Hook executions measured | 68 882 |
+| Tokens saved | **159 293 744** |
+| Overall reduction | **84.0%** |
+| Commands with savings | 26 460 / 68 882, or 38.4% |
+| Biggest command family | `grep`, with 64 761 590 tokens saved |
+| Last month (2026-11-08 to 2026-12-07) | 27 543 195 tokens saved, 77.6% |
 
 [Claude Code](https://claude.ai/code), [Antigravity](https://antigravity.google), Codex, [Hermes](https://hermes.dev), [Pi](https://pi.dev), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Qwen Code](https://github.com/QwenLM/qwen-code), and [OpenCode](https://opencode.ai) can all dump massive command outputs and native tool results into your context window. ecotokens sits in front of those outputs, removes the noise, preserves the important bits, and records the before/after savings locally.
 
