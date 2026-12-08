@@ -318,6 +318,13 @@ pub struct Settings {
     /// count-based pruning.
     #[serde(default = "default_raw_recovery_max_entries")]
     pub raw_recovery_max_entries: u32,
+
+    // ── Long-running commands (`ecotokens filter`) ──
+    /// While a wrapped command runs, write a one-line status to stderr every
+    /// this many seconds (elapsed time, lines so far, error lines, last
+    /// line). `0` disables it. stderr is forwarded live either way.
+    #[serde(default = "default_stream_heartbeat_secs")]
+    pub stream_heartbeat_secs: u64,
 }
 
 /// Price of the model of one router tier, in USD per million tokens. Either
@@ -512,6 +519,9 @@ fn default_raw_recovery_retention_days() -> u32 {
 fn default_raw_recovery_max_entries() -> u32 {
     200
 }
+fn default_stream_heartbeat_secs() -> u64 {
+    20
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -582,6 +592,7 @@ impl Default for Settings {
             raw_recovery_enabled: true,
             raw_recovery_retention_days: default_raw_recovery_retention_days(),
             raw_recovery_max_entries: default_raw_recovery_max_entries(),
+            stream_heartbeat_secs: default_stream_heartbeat_secs(),
         }
     }
 }

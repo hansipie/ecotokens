@@ -56,6 +56,29 @@ Each entry contains a short `uid` to correlate the input and output phases of th
 
 Logged payloads go through the same secret masking as intercepted output, and the file is created `0600` (owner-only). It still contains file contents and command output, so review it before attaching it to a bug report.
 
+### Long-running commands
+
+`ecotokens filter` keeps a long build, test run, `docker logs` or `git push` visible while it runs, without letting raw output into the
+assistant's context:
+
+- **stderr** is forwarded as it arrives, line by line, with secrets masked. A line that opens a secret spanning a line break (a private
+  key block, `Bearer` at the end of a line, `PASSWORD=` with the value on the next line) is held back until the secret is complete, so
+  streaming masks as much as masking the whole stream at the end. A private key block that never ends is replaced by a redaction notice.
+- **stdout** is captured whole and filtered once the command exits, exactly as before: the filtered result, the exit code and the
+  `gain` metrics are unchanged.
+- **Heartbeat**: while the command runs, a one-line status is written to stderr every `stream_heartbeat_secs` seconds (default `20`):
+
+```text
+[ecotokens] still running (40s, 1250 lines of output, 2 error lines) — last: Compiling serde v1.0.210
+```
+
+The last line is masked, then cut to 80 characters, and a line inside a secret is never shown. Commands that finish within the interval
+print nothing extra. Set the interval in `~/.config/ecotokens/config.json`; `0` turns the heartbeat off (stderr is still forwarded live):
+
+```json
+{ "stream_heartbeat_secs": 0 }
+```
+
 ### Price for cost calculations
 
 `gain` has no built-in price list. Enter the price of the model you use, in USD per million tokens:
