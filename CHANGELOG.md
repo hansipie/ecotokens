@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Antigravity support**: `ecotokens install --target antigravity` (also part of `--target all` and the setup assistant) covers Antigravity CLI (`agy`), Antigravity 2.0 and Antigravity IDE through the shared `~/.gemini/config/` directory. It adds a `PreToolUse` hook on `run_command` in `hooks.json` (new `ecotokens hook-antigravity` command) and registers the MCP server in `mcp_config.json`. `uninstall --target antigravity` removes both and keeps third-party entries, `doctor` checks them, and `gain` records the savings under the `antigravity` agent. Native file-tool results are not filtered and auto-watch is not available, because Antigravity does not expose the hooks they need.
+- **Heartbeat for long-running commands**: while a command wrapped by `ecotokens filter` runs, a one-line status (elapsed time, lines of output, error lines, last line with secrets masked) is written to stderr every `stream_heartbeat_secs` seconds (new setting, default `20`; `0` turns it off). Commands that finish within the interval print nothing extra.
+
+### Changed
+
+- **Live stderr in `ecotokens filter`**: stderr is now forwarded line by line while the command runs, instead of all at once when it ends, so long builds, test runs and pushes no longer look stuck (#89). Secrets are still masked: a line that opens a secret spanning a line break is held back until the secret is complete, and a private key block that never ends is replaced by a redaction notice. stdout is still captured whole and filtered at the end, so the filtered result, the exit code and the metrics are unchanged.
+- **Gemini CLI detection in the setup assistant**: Gemini CLI is now detected from `~/.gemini/settings.json` rather than the `~/.gemini` directory, which Antigravity also uses.
+
+### Documentation
+
+- Added `search`, `outline` and `duplicates` screenshots to the README, `docs/code-intelligence.md` and `docs/mcp-server.md`.
+
 ## [0.33.0] - 2026-11-20
 
 ### Added

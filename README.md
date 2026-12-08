@@ -38,6 +38,7 @@ Full methodology and per-family breakdown: [`docs/BENCHMARKS.md`](docs/BENCHMARK
 |---------|---------|
 | **PreToolUse hook** | Intercepts every shell (`Bash`) command before its output reaches the model - filters, compresses, and records savings |
 | **PostToolUse hook** | Intercepts native tool results (`Read`/`read_file`, `Grep`/`search_file_content`, `Glob`/`list_directory`) - outline-based compression for source files, grep trimming, glob denoising |
+| **Live progress** | Long builds, test runs and pushes stay visible: stderr is forwarded as it arrives, secrets masked, with a short status line every 20 seconds, see [Long-running commands](docs/configuration.md#long-running-commands) |
 | **Gain dashboard** | Interactive TUI - token savings by command family or project, sparkline, diff view, history log |
 | **Multi-agent support** | Works with Claude Code, Antigravity, Codex, Hermes, Pi, Gemini CLI, Qwen Code, and OpenCode out of the box |
 | **Precision guarantees** | Errors, failures, and stack traces are never removed; secrets are redacted before filtering |
@@ -58,7 +59,7 @@ ecotokens installs hooks that intercept tool outputs before they reach the model
 
 **PreToolUse / BeforeTool** - fires before every shell (`Bash`) command:
 
-1. Runs the command and captures its output
+1. Runs the command and captures its output (stderr is forwarded live, with secrets masked)
 2. Applies a family-specific filter (git, cargo, python, …)
 3. Optionally summarizes large outputs via a local AI model (Ollama)
 4. Returns the compressed output to the model
@@ -213,7 +214,7 @@ command or a message.
 |-------|-------|
 | Per-agent setup, build from source, uninstall | [`docs/installation.md`](docs/installation.md) |
 | Every command, shell completions, gain dashboard | [`docs/commands.md`](docs/commands.md) |
-| Settings, debug logging, cost price, abbreviations | [`docs/configuration.md`](docs/configuration.md) |
+| Settings, debug logging, long-running commands, cost price, abbreviations | [`docs/configuration.md`](docs/configuration.md) |
 | Command families and their filters | [`docs/filters.md`](docs/filters.md) |
 | Search, embeddings, watch, duplicates, MCP tools | [`docs/code-intelligence.md`](docs/code-intelligence.md), [`docs/mcp-server.md`](docs/mcp-server.md) |
 | AI summarization and text rewrite (local Ollama) | [`docs/local-models.md`](docs/local-models.md) |
