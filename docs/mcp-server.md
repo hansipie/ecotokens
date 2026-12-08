@@ -66,11 +66,11 @@ Lists symbols (functions, structs, enums, traits, …) in a file or directory. U
 |-----------|------|---------|-------------|
 | `path` | string | required | Path to a file or directory |
 | `depth` | integer | `1` | Recursion depth for directories |
-
-![ecotokens outline workflow](../assets/screen_outline.png)
 | `kinds` | string[] | all | Filter by symbol kind (`fn`, `struct`, `impl`, `enum`, …) |
 
 Returns a JSON array of symbol descriptors with `id`, `name`, `kind`, `file`, and `line`.
+
+![ecotokens outline workflow](../assets/screen_outline.png)
 
 ---
 
