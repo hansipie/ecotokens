@@ -1650,3 +1650,21 @@ fn install_without_options_and_without_a_terminal_installs_for_claude_without_qu
         &temp_claude_settings(&home)
     ));
 }
+
+#[test]
+fn setup_without_a_terminal_fails_and_writes_nothing() {
+    let home = TempDir::new().unwrap();
+    let out = Command::new(ecotokens_bin())
+        .arg("setup")
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("failed to run ecotokens setup");
+
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("interactive terminal"), "stderr: {stderr}");
+    assert!(out.stdout.is_empty());
+    assert!(!temp_claude_settings(&home).exists());
+}

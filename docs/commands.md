@@ -15,6 +15,7 @@ Every `ecotokens` command, shell completions, the gain dashboard and the filter 
 | `ecotokens install --target hermes` | Install the Hermes plugin in `~/.hermes/plugins/` |
 | `ecotokens install --target hermes --enable-plugin` | Install and add to `plugins.enabled` in `~/.hermes/config.yaml` directly |
 | `ecotokens install --target opencode` | Install the OpenCode plugin in `~/.config/opencode/plugins/ecotokens.ts` |
+| `ecotokens setup` | Reconfigure: opens the setup assistant on the current configuration and applies only what you change; an unticked harness is uninstalled. Needs a terminal (exits 1 otherwise) — see [Reconfigure](installation.md#reconfigure) |
 | `ecotokens uninstall` | Remove all hooks (PreToolUse, PostToolUse, SessionStart, SessionEnd where supported) and the MCP server entry |
 | `ecotokens filter -- CMD [ARGS]` | Run a command, filter its output, record metrics |
 | `ecotokens filter --cwd DIR -- CMD [ARGS]` | Same, with an explicit working directory |
