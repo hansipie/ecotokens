@@ -313,6 +313,26 @@ fn pem_private_key_is_masked() {
 }
 
 #[test]
+fn pem_private_key_body_does_not_survive_for_all_header_types() {
+    const BODY: &str = "MIIEvQIBADANFAKEFAKE";
+    for kind in [
+        "PRIVATE KEY",
+        "ENCRYPTED PRIVATE KEY",
+        "RSA PRIVATE KEY",
+        "EC PRIVATE KEY",
+        "OPENSSH PRIVATE KEY",
+    ] {
+        let input = format!("-----BEGIN {kind}-----\n{BODY}\n-----END {kind}-----");
+        let (out, redacted) = mask(&input);
+        assert!(
+            !out.contains(BODY),
+            "key body survived masking for '{kind}': got: {out}"
+        );
+        assert!(redacted, "not flagged as redacted for '{kind}'");
+    }
+}
+
+#[test]
 fn env_secret_variable_is_masked() {
     let (out, redacted) = mask("API_KEY=supersecretvalue123");
     assert!(out.contains("[REDACTED]"), "got: {out}");
