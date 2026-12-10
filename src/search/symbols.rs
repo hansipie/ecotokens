@@ -184,7 +184,7 @@ pub fn lookup_symbol(id: &str, index_dir: &Path) -> tantivy::Result<Option<Strin
 
     let term = Term::from_field_text(symbol_id_field, id);
     let query = TermQuery::new(term, IndexRecordOption::Basic);
-    let top_docs = searcher.search(&query, &TopDocs::with_limit(1))?;
+    let top_docs = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
 
     if let Some((_, addr)) = top_docs.first() {
         let doc: TantivyDocument = searcher.doc(*addr)?;

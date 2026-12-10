@@ -31,7 +31,10 @@ pub fn find_callers(symbol_name: &str, index_dir: &Path) -> Result<Vec<CallEdge>
     let kind_term = Term::from_field_text(kind_field, "symbol");
     let kind_query = TermQuery::new(kind_term, IndexRecordOption::Basic);
 
-    let top_docs = searcher.search(&kind_query, &TopDocs::with_limit(MAX_SYMBOL_DOCS))?;
+    let top_docs = searcher.search(
+        &kind_query,
+        &TopDocs::with_limit(MAX_SYMBOL_DOCS).order_by_score(),
+    )?;
     if top_docs.len() > MAX_SYMBOL_DOCS {
         eprintln!(
             "ecotokens: warning: symbol limit ({MAX_SYMBOL_DOCS}) reached; some callers may be missing"

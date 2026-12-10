@@ -96,7 +96,7 @@ pub fn search_index(opts: SearchOptions) -> tantivy::Result<Vec<SearchResult>> {
     ]);
 
     let fetch_k = opts.top_k * 3;
-    let top_docs = searcher.search(&query, &TopDocs::with_limit(fetch_k))?;
+    let top_docs = searcher.search(&query, &TopDocs::with_limit(fetch_k).order_by_score())?;
 
     // ── Vector retrieval (best-effort; never blocks BM25 path) ────────────────
     let query_embedding = embed_text(&opts.query, &opts.embed_provider);

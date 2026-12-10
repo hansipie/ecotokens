@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{Implementation, ServerCapabilities, ServerInfo},
+    model::{Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router, ServerHandler,
 };
 use serde_json::json;
@@ -310,9 +310,9 @@ pub fn handle_rewrite_with_judge(
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for EcotokensServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let server_info = Implementation::new("ecotokens", env!("CARGO_PKG_VERSION"));
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(server_info)
             .with_instructions(
                 "ecotokens code intelligence tools. \
