@@ -22,6 +22,7 @@ mod embed;
 mod filter;
 mod handoff;
 mod hook;
+mod http;
 mod install;
 mod install_wizard;
 mod jev;
@@ -4761,7 +4762,7 @@ fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
 
 fn cmd_update(check: bool) {
     let current = env!("CARGO_PKG_VERSION");
-    let client = match reqwest::blocking::Client::builder()
+    let client = match crate::http::client_builder()
         .user_agent(format!("ecotokens/{}", current))
         .build()
     {

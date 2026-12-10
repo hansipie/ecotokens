@@ -51,7 +51,7 @@ fn embed_text_ollama(text: &str, url: &str, model: &str) -> Option<Vec<f32>> {
     let client = CLIENT.with(|cell| {
         let mut guard = cell.borrow_mut();
         if guard.is_none() {
-            *guard = reqwest::blocking::Client::builder()
+            *guard = crate::http::client_builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .ok();

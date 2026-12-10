@@ -8,6 +8,7 @@ pub mod embed;
 pub mod filter;
 pub mod handoff;
 pub mod hook;
+pub mod http;
 pub mod install;
 pub mod install_wizard;
 pub mod jev;
