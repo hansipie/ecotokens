@@ -100,4 +100,67 @@ mod tests {
         assert!(result.is_none(), "None provider should return None");
         // L'appelant (search_index) gère le fallback BM25 si None
     }
+
+    // ── hf_cache_lookup ──────────────────────────────────────────────────────
+
+    use ecotokens::embed::candle::hf_cache_lookup;
+
+    const MODEL: &str = "sentence-transformers/all-MiniLM-L6-v2";
+    const FILES: [&str; 3] = ["tokenizer.json", "config.json", "model.safetensors"];
+
+    /// Lay out a hub cache with `refs/main` holding `ref_content` and a
+    /// snapshot `abc123` holding `files`.
+    fn hub_with(ref_content: &str, files: &[&str]) -> tempfile::TempDir {
+        let hub = tempfile::TempDir::new().unwrap();
+        let repo = hub
+            .path()
+            .join("models--sentence-transformers--all-MiniLM-L6-v2");
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs").join("main"), ref_content).unwrap();
+        let snap = repo.join("snapshots").join("abc123");
+        std::fs::create_dir_all(&snap).unwrap();
+        for f in files {
+            std::fs::write(snap.join(f), b"x").unwrap();
+        }
+        hub
+    }
+
+    #[test]
+    fn hf_cache_lookup_finds_the_main_snapshot() {
+        let hub = hub_with("abc123", &FILES);
+        let (tok, cfg, mdl) = hf_cache_lookup(hub.path(), MODEL).expect("files are cached");
+        let snap = hub
+            .path()
+            .join("models--sentence-transformers--all-MiniLM-L6-v2/snapshots/abc123");
+        assert_eq!(tok, snap.join("tokenizer.json"));
+        assert_eq!(cfg, snap.join("config.json"));
+        assert_eq!(mdl, snap.join("model.safetensors"));
+    }
+
+    #[test]
+    fn hf_cache_lookup_tolerates_a_trailing_newline_in_the_ref() {
+        let hub = hub_with("abc123\n", &FILES);
+        assert!(hf_cache_lookup(hub.path(), MODEL).is_some());
+    }
+
+    #[test]
+    fn hf_cache_lookup_needs_all_three_files() {
+        let hub = hub_with("abc123", &["tokenizer.json", "config.json"]);
+        assert!(hf_cache_lookup(hub.path(), MODEL).is_none());
+    }
+
+    #[test]
+    fn hf_cache_lookup_is_none_without_cache() {
+        let hub = tempfile::TempDir::new().unwrap();
+        assert!(hf_cache_lookup(hub.path(), MODEL).is_none());
+    }
+
+    #[test]
+    fn hf_cache_lookup_refuses_paths_that_leave_the_cache() {
+        let hub = hub_with("../../etc", &FILES);
+        assert!(hf_cache_lookup(hub.path(), MODEL).is_none());
+        let hub = hub_with("abc123", &FILES);
+        assert!(hf_cache_lookup(hub.path(), "../x").is_none());
+        assert!(hf_cache_lookup(hub.path(), "").is_none());
+    }
 }
