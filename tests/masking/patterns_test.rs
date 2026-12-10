@@ -89,6 +89,43 @@ fn huggingface_token_is_masked() {
     assert!(redacted);
 }
 
+#[test]
+fn huggingface_token_is_masked_in_assignment_and_json() {
+    let tok = format!("hf_{}", &"aB3".repeat(12)[..34]);
+    let (out, redacted) = mask(&format!("HUB_LOGIN={tok}"));
+    assert_eq!(out, "HUB_LOGIN=[HF_TOKEN]");
+    assert!(redacted);
+
+    let (out, redacted) = mask(&format!(r#"{{"token": "{tok}"}}"#));
+    assert_eq!(out, r#"{"token": "[HF_TOKEN]"}"#);
+    assert!(redacted);
+}
+
+#[test]
+fn huggingface_token_followed_by_suffix_does_not_leak() {
+    let tok = format!("hf_{}", "x9".repeat(17));
+    let (out, redacted) = mask(&format!("{tok}_suffix"));
+    assert_eq!(out, "[HF_TOKEN]_suffix");
+    assert!(redacted);
+}
+
+#[test]
+fn hf_snake_case_identifiers_are_not_masked() {
+    for line in [
+        "fn hf_cache_lookup_finds_the_main_snapshot()",
+        "fn hf_cache_lookup_tolerates_a_trailing_newline_in_the_ref()",
+        "fn hf_cache_lookup_needs_all_three_files()",
+        "fn hf_cache_lookup_is_none_without_cache()",
+        "fn hf_cache_lookup_refuses_paths_that_leave_the_cache()",
+        "fn hf_cache_lookup()",
+        "fn hf_hub_cache_dir()",
+    ] {
+        let (out, redacted) = mask(line);
+        assert_eq!(out, line);
+        assert!(!redacted, "{line} was flagged as redacted");
+    }
+}
+
 // ── VCS ──────────────────────────────────────────────────────────────────────
 
 #[test]
