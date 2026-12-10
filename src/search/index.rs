@@ -350,6 +350,7 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     let walker = ignore::WalkBuilder::new(&opts.path)
         .hidden(false)
         .git_ignore(true)
+        .filter_entry(|e| e.depth() == 0 || !is_noisy_entry(e))
         .build();
 
     for entry in walker {
@@ -531,11 +532,22 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     })
 }
 
+/// True for a directory entry named like one of the noisy directories
+/// (caches, virtualenvs, dependency trees) the walk must not descend into.
+fn is_noisy_entry(entry: &ignore::DirEntry) -> bool {
+    entry.file_type().is_some_and(|t| t.is_dir())
+        && entry
+            .file_name()
+            .to_str()
+            .is_some_and(super::is_noisy_dir_name)
+}
+
 /// Count files that would be considered indexable during indexing.
 pub fn count_indexable_files(path: &Path) -> u64 {
     let walker = ignore::WalkBuilder::new(path)
         .hidden(false)
         .git_ignore(true)
+        .filter_entry(|e| e.depth() == 0 || !is_noisy_entry(e))
         .build();
 
     walker

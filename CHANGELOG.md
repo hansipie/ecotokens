@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Live stderr in `ecotokens filter`**: stderr is now forwarded line by line while the command runs, instead of all at once when it ends, so long builds, test runs and pushes no longer look stuck (#89). Secrets are still masked: a line that opens a secret spanning a line break is held back until the secret is complete, and a private key block that never ends is replaced by a redaction notice. stdout is still captured whole and filtered at the end, so the filtered result, the exit code and the metrics are unchanged.
 - **Gemini CLI detection in the setup assistant**: Gemini CLI is now detected from `~/.gemini/settings.json` rather than the `~/.gemini` directory, which Antigravity also uses.
+- **Auto-watch only watches projects**: a session no longer starts a watcher when it runs in the home directory, in a hidden directory under it (`~/.hermes`, `~/.config`, …) or outside any git repository. A harness such as Hermes that runs its sessions from its own state directory used to leave a watcher re-indexing browser caches and scratch copies non-stop (one wrote about 1 TB in two days). Run `ecotokens watch --path <dir>` to watch such a directory on purpose. With `debug` on, the session start says why a directory was skipped. A watcher an older version started for such a directory is still stopped when its last session ends.
+
+### Fixed
+
+- **Caches and dependency trees are never indexed**: indexing, `count_indexable_files` and the watcher now skip `.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.next` and `.gradle` at any depth, even outside a git repository where `.gitignore` is not applied. A change inside them no longer triggers a re-index.
 
 ### Documentation
 

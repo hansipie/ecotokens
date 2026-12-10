@@ -438,3 +438,44 @@ fn markdown_extension_is_indexed() {
         ".markdown file should produce chunks"
     );
 }
+
+#[test]
+fn noisy_directories_are_not_indexed_outside_git() {
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    fs::write(src.path().join("main.rs"), "fn main() {}\n").unwrap();
+    for noisy in [".cache/browser", "node_modules/pkg", ".venv/lib"] {
+        let dir = src.path().join(noisy);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("noise.json"), "{\"a\": 1}\n").unwrap();
+    }
+
+    let stats = index_directory(IndexOptions {
+        reset: true,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: ecotokens::config::settings::EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+
+    assert_eq!(stats.file_count, 1, "only main.rs should be indexed");
+    assert_eq!(
+        ecotokens::search::index::count_indexable_files(src.path()),
+        1
+    );
+}
+
+#[test]
+fn is_in_noisy_dir_checks_directories_only() {
+    use ecotokens::search::is_in_noisy_dir;
+    use std::path::Path;
+    assert!(is_in_noisy_dir(Path::new(".cache/browser/index.json")));
+    assert!(is_in_noisy_dir(Path::new("web/node_modules/x/index.js")));
+    assert!(!is_in_noisy_dir(Path::new("src/cache/mod.rs")));
+    assert!(
+        !is_in_noisy_dir(Path::new("venv")),
+        "a file named venv is not a dir"
+    );
+}
