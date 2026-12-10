@@ -11,7 +11,7 @@ Sensitive values are detected and replaced before any content reaches the model.
 | Anthropic API Key (`sk-ant-api03-…`) | `[ANTHROPIC_KEY]` |
 | Anthropic Admin Key (`sk-ant-admin01-…`) | `[ANTHROPIC_KEY]` |
 | OpenAI API Key (`sk-proj-…`, `sk-svcacct-…`, `sk-…T3BlbkFJ…`) | `[OPENAI_KEY]` |
-| HuggingFace token (`hf_…`) | `[HF_TOKEN]` |
+| HuggingFace token (`hf_` + 34 or more letters and digits, no underscore) | `[HF_TOKEN]` |
 | GitHub PAT (`ghp_…`) | `[GITHUB_TOKEN]` |
 | GitHub Fine-Grained PAT (`github_pat_…`) | `[GITHUB_TOKEN]` |
 | GitHub App/Installation token (`ghu_…`, `ghs_…`) | `[GITHUB_TOKEN]` |

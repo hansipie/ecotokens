@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Hugging Face token pattern no longer masks identifiers**: the `hf_` pattern accepted underscores, so long snake_case names such as `hf_cache_lookup_finds_the_main_snapshot` were shown as `[HF_TOKEN]` in command output. It now needs `hf_` followed by 34 or more letters and digits, which still masks real tokens, also when followed by `_suffix`.
 - **Caches and dependency trees are never indexed**: indexing, `count_indexable_files` and the watcher now skip `.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.next` and `.gradle` at any depth, even outside a git repository where `.gitignore` is not applied. A change inside them no longer triggers a re-index.
 
 ### Documentation

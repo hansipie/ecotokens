@@ -78,8 +78,9 @@ pub fn mask(text: &str) -> (String, bool) {
         redacted = true;
     }
 
-    // HuggingFace Access Token
-    let re_hf = regex!(r"hf_[a-zA-Z0-9_]{34,}");
+    // HuggingFace Access Token: `hf_` + 34 ASCII alphanumerics. No underscore in the
+    // body, so snake_case identifiers such as `hf_cache_lookup_...` are left alone.
+    let re_hf = regex!(r"hf_[a-zA-Z0-9]{34,}");
     if re_hf.is_match(&out) {
         out = re_hf.replace_all(&out, "[HF_TOKEN]").into_owned();
         redacted = true;
