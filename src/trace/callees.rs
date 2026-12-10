@@ -35,7 +35,10 @@ pub fn find_callees(
     // Collect all known symbol names for matching
     let kind_term = Term::from_field_text(kind_field, "symbol");
     let kind_query = TermQuery::new(kind_term, IndexRecordOption::Basic);
-    let all_symbols = searcher.search(&kind_query, &TopDocs::with_limit(MAX_SYMBOL_DOCS))?;
+    let all_symbols = searcher.search(
+        &kind_query,
+        &TopDocs::with_limit(MAX_SYMBOL_DOCS).order_by_score(),
+    )?;
     if all_symbols.len() > MAX_SYMBOL_DOCS {
         eprintln!(
             "ecotokens: warning: symbol limit ({MAX_SYMBOL_DOCS}) reached; some callees may be missing"

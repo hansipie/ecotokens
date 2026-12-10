@@ -946,7 +946,10 @@ impl InstallWizard {
 }
 
 /// Drive the assistant until the user applies or cancels.
-pub fn run<B: Backend>(terminal: &mut Terminal<B>, ctx: WizardContext) -> io::Result<Exit> {
+pub fn run<B: Backend<Error = io::Error>>(
+    terminal: &mut Terminal<B>,
+    ctx: WizardContext,
+) -> io::Result<Exit> {
     let mut wizard = InstallWizard::new(ctx);
     loop {
         terminal.draw(|f| wizard.render(f))?;
