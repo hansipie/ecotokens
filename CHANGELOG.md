@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-11
+
 ### Added
 
 - **`ecotokens setup`**: reconfigures an existing installation in the setup assistant. It opens on the current state (installed harnesses, features, models), applies only what changed, and uninstalls ecotokens from a harness that is unticked, announced in the summary first. Confirming without a change or quitting writes nothing; without a terminal it exits with an error. `ecotokens install` is unchanged.
@@ -18,9 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Live stderr in `ecotokens filter`**: stderr is now forwarded line by line while the command runs, instead of all at once when it ends, so long builds, test runs and pushes no longer look stuck (#89). Secrets are still masked: a line that opens a secret spanning a line break is held back until the secret is complete, and a private key block that never ends is replaced by a redaction notice. stdout is still captured whole and filtered at the end, so the filtered result, the exit code and the metrics are unchanged.
 - **Gemini CLI detection in the setup assistant**: Gemini CLI is now detected from `~/.gemini/settings.json` rather than the `~/.gemini` directory, which Antigravity also uses.
 - **Auto-watch only watches projects**: a session no longer starts a watcher when it runs in the home directory, in a hidden directory under it (`~/.hermes`, `~/.config`, …) or outside any git repository. A harness such as Hermes that runs its sessions from its own state directory used to leave a watcher re-indexing browser caches and scratch copies non-stop (one wrote about 1 TB in two days). Run `ecotokens watch --path <dir>` to watch such a directory on purpose. With `debug` on, the session start says why a directory was skipped. A watcher an older version started for such a directory is still stopped when its last session ends.
+- **Dependencies**: bumped notify 9, ratatui 0.30, reqwest 0.13, rusqlite 0.44, tree-sitter 0.27, rmcp 3, tiktoken-rs 0.12, tantivy 0.27, candle 0.11 and tokenizers 0.23. `hf-hub` is dropped: the embedding model is read straight from the Hugging Face cache (`$HF_HOME/hub` or `~/.cache/huggingface/hub`). `bincode` is dropped: `hnsw_index.bin` keeps the same byte layout, so existing indexes stay readable, and truncated or corrupt files are now rejected before allocating.
 
 ### Fixed
 
+- **HTTP clients build without system certificates**: reqwest 0.13 trusts only the system certificate store and failed to build any client when it was empty, as in minimal containers. The bundled Mozilla roots are now added to every client, alongside the system ones.
 - **Hugging Face token pattern no longer masks identifiers**: the `hf_` pattern accepted underscores, so long snake_case names such as `hf_cache_lookup_finds_the_main_snapshot` were shown as `[HF_TOKEN]` in command output. It now needs `hf_` followed by 34 or more letters and digits, which still masks real tokens, also when followed by `_suffix`.
 - **Caches and dependency trees are never indexed**: indexing, `count_indexable_files` and the watcher now skip `.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.next` and `.gradle` at any depth, even outside a git repository where `.gitignore` is not applied. A change inside them no longer triggers a re-index.
 
