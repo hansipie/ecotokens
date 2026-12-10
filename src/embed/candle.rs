@@ -245,7 +245,7 @@ fn download_file(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use indicatif::{ProgressBar, ProgressStyle};
 
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::http::client_builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()?;
 

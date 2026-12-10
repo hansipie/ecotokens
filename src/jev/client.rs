@@ -110,7 +110,7 @@ impl HttpJudge {
         timeout: Duration,
     ) -> Result<(Answers, Option<Usage>), JevError> {
         let body = build_request(&prepare_state(state, self.max_input_chars), questions);
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::http::client_builder()
             .timeout(timeout)
             .build()
             .map_err(|e| JevError::Transport(e.to_string()))?;

@@ -64,7 +64,7 @@ pub fn try_ai_summary(output: &str, settings: &Settings) -> Result<String, Strin
     );
 
     // Call Ollama API
-    let client = reqwest::blocking::Client::builder()
+    let client = crate::http::client_builder()
         .timeout(Duration::from_millis(settings.ai_summary_timeout_ms))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;

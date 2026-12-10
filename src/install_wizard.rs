@@ -110,7 +110,7 @@ fn detect_ollama_with(
         )
     });
     if local {
-        let tags = reqwest::blocking::Client::builder()
+        let tags = crate::http::client_builder()
             .timeout(timeout)
             .build()
             .ok()
