@@ -1,4 +1,3 @@
-use bincode;
 use hnsw_rs::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,10 +28,89 @@ impl HnswMeta {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct StoredData {
-    id_map: Vec<String>,
-    vectors: Vec<Vec<f32>>,
+// ── hnsw_index.bin format ─────────────────────────────────────────────────────
+//
+// The file keeps the byte layout bincode 1.x wrote with its default options,
+// so indexes written by earlier versions stay readable:
+//
+//   u64 LE  number of ids
+//   per id:      u64 LE byte length, then the UTF-8 bytes
+//   u64 LE  number of vectors
+//   per vector:  u64 LE number of components, then each component as f32 LE
+
+/// Encode chunk ids and their vectors into the `hnsw_index.bin` layout.
+pub fn encode_vectors(id_map: &[String], vectors: &[Vec<f32>]) -> Vec<u8> {
+    let payload: usize = id_map.iter().map(|id| 8 + id.len()).sum::<usize>()
+        + vectors.iter().map(|v| 8 + 4 * v.len()).sum::<usize>();
+    let mut out = Vec::with_capacity(16 + payload);
+    out.extend_from_slice(&(id_map.len() as u64).to_le_bytes());
+    for id in id_map {
+        out.extend_from_slice(&(id.len() as u64).to_le_bytes());
+        out.extend_from_slice(id.as_bytes());
+    }
+    out.extend_from_slice(&(vectors.len() as u64).to_le_bytes());
+    for v in vectors {
+        out.extend_from_slice(&(v.len() as u64).to_le_bytes());
+        for x in v {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Decode the `hnsw_index.bin` layout. Returns `None` for a truncated or
+/// corrupt file, including one whose lengths claim more data than it holds,
+/// so a damaged file never triggers a huge allocation.
+pub fn decode_vectors(bytes: &[u8]) -> Option<(Vec<String>, Vec<Vec<f32>>)> {
+    let mut r = Reader { bytes, pos: 0 };
+
+    // Every id takes at least its 8-byte length prefix.
+    let id_count = r.count(8)?;
+    let mut id_map = Vec::with_capacity(id_count);
+    for _ in 0..id_count {
+        let len = r.count(1)?;
+        let id = std::str::from_utf8(r.take(len)?).ok()?;
+        id_map.push(id.to_owned());
+    }
+
+    // Every vector takes at least its 8-byte length prefix.
+    let vector_count = r.count(8)?;
+    let mut vectors = Vec::with_capacity(vector_count);
+    for _ in 0..vector_count {
+        let dim = r.count(4)?;
+        let raw = r.take(dim * 4)?;
+        vectors.push(
+            raw.chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect(),
+        );
+    }
+
+    // Anything left over means the file is not what we wrote.
+    (r.pos == bytes.len()).then_some((id_map, vectors))
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(n)?;
+        let slice = self.bytes.get(self.pos..end)?;
+        self.pos = end;
+        Some(slice)
+    }
+
+    /// Read a u64 LE count of items that each need at least `min_item_size`
+    /// bytes, rejecting counts the remaining bytes cannot hold.
+    fn count(&mut self, min_item_size: usize) -> Option<usize> {
+        let raw = self.take(8)?;
+        let n = usize::try_from(u64::from_le_bytes(raw.try_into().ok()?)).ok()?;
+        let remaining = self.bytes.len() - self.pos;
+        (n <= remaining / min_item_size).then_some(n)
+    }
 }
 
 /// Process-level cache of loaded indices, keyed by index directory and validated
@@ -52,7 +130,7 @@ fn index_cache() -> &'static IndexCache {
 
 /// HNSW-backed vector index for semantic search.
 ///
-/// Vectors are persisted as bincode (`hnsw_index.bin`). The HNSW graph is built
+/// Vectors are persisted in `hnsw_index.bin` (see [`encode_vectors`]). The HNSW graph is built
 /// lazily on first search and memoised for the lifetime of the instance; use
 /// [`HnswIndex::load_cached`] so that lifetime spans the whole process rather
 /// than a single query.
@@ -134,11 +212,7 @@ impl HnswIndex {
 
     /// Persist the index vectors to `{dir}/hnsw_index.bin`.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        let data = StoredData {
-            id_map: self.id_map.clone(),
-            vectors: self.vectors.clone(),
-        };
-        let bytes = bincode::serialize(&data).map_err(|e| e.to_string())?;
+        let bytes = encode_vectors(&self.id_map, &self.vectors);
         // Atomic write (project policy): a crash during this potentially large
         // binary write must not leave a truncated file that `load` silently
         // discards, losing the entire index.
@@ -148,10 +222,10 @@ impl HnswIndex {
     /// Load from `{dir}/hnsw_index.bin`. Returns `None` if absent or corrupt.
     pub fn load(dir: &Path) -> Option<Self> {
         let bytes = std::fs::read(dir.join("hnsw_index.bin")).ok()?;
-        let data: StoredData = bincode::deserialize(&bytes).ok()?;
+        let (id_map, vectors) = decode_vectors(&bytes)?;
         Some(HnswIndex {
-            id_map: data.id_map,
-            vectors: data.vectors,
+            id_map,
+            vectors,
             graph: OnceLock::new(),
         })
     }

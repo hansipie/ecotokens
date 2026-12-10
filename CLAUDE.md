@@ -8,7 +8,7 @@ Auto-generated from all feature plans. Last updated: 2026-12-10
 - Rust stable ≥ 1.91 (no nightly) + serde_json (parsing JSON stdin/stdout), clap 4 (nouvelle sous-commande), tantivy 0.27 (lookup index pour Read), existing filter modules (008-posttooluse-native-tools)
 - JSONL existant (`~/.config/ecotokens/metrics.jsonl`) — extension par nouveau champ `hook_type` avec `#[serde(default)]` (008-posttooluse-native-tools)
 - Rust stable ≥ 1.91 (no nightly) + tantivy 0.27 (BM25), hnsw_rs 0.3.x (ANN index), candle (embedding), tree-sitter 0.27 (chunking), rmcp (MCP server) (009-semantic-search-embeddings)
-- Index tantivy sur disque + `hnsw_index.bin` (bincode) + `hnsw_meta.json` (009-semantic-search-embeddings)
+- Index tantivy sur disque + `hnsw_index.bin` (bincode 1 layout, hand-written in `search::hnsw`) + `hnsw_meta.json` (009-semantic-search-embeddings)
 - Rust stable ≥ 1.91, edition 2021 + no new crates — reuses reqwest 0.13 (blocking), similar 2 (diff), clap 4, rmcp 3 (010-local-text-rewrite)
 - Existing SQLite metrics store + plain-text diff files in a configurable directory (010-local-text-rewrite)
 - Optional TypeSafe Jev judgments via `src/jev/` (HTTPS, reqwest blocking; `jev` feature) — no new crates; every use falls back to the existing heuristic
