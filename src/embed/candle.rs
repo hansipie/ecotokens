@@ -127,15 +127,15 @@ impl CandleProvider {
 ///
 /// Lookup order:
 ///   1. HuggingFace hub cache (`~/.cache/huggingface/hub/…`) — populated by
-///      other tools or a previous ecotokens run using the hf_hub path.
+///      other tools such as the Python `huggingface_hub` library.
 ///   2. ecotokens own cache (`~/.cache/ecotokens/models/…`) — written by the
 ///      download path below.
 ///   3. Fresh download via reqwest (handles relative Location redirects that
-///      hf_hub 0.3.x fails on).
+///      the former hf-hub crate failed on).
 pub(crate) fn acquire_model_files(
     model_id: &str,
 ) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn std::error::Error + Send + Sync>> {
-    // 1. hf_hub cache (cache-only lookup, no network)
+    // 1. HuggingFace hub cache (cache-only lookup, no network)
     if let Some(paths) = try_hf_cache(model_id) {
         return Ok(paths);
     }
@@ -166,12 +166,47 @@ pub(crate) fn acquire_model_files(
 
 /// Check the standard HuggingFace hub cache without any network request.
 fn try_hf_cache(model_id: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
-    use hf_hub::{Cache, Repo, RepoType};
-    let cache_repo = Cache::default().repo(Repo::new(model_id.to_string(), RepoType::Model));
-    let tok = cache_repo.get("tokenizer.json")?;
-    let cfg = cache_repo.get("config.json")?;
-    let mdl = cache_repo.get("model.safetensors")?;
-    Some((tok, cfg, mdl))
+    hf_cache_lookup(&hf_hub_cache_dir()?, model_id)
+}
+
+/// The HuggingFace hub cache directory: `$HF_HOME/hub`, or
+/// `~/.cache/huggingface/hub` when `HF_HOME` is not set.
+fn hf_hub_cache_dir() -> Option<PathBuf> {
+    let home = match std::env::var_os("HF_HOME") {
+        Some(home) => PathBuf::from(home),
+        None => dirs::home_dir()?.join(".cache").join("huggingface"),
+    };
+    Some(home.join("hub"))
+}
+
+/// Look up the three model files of `model_id` at its `main` revision in a
+/// HuggingFace hub cache laid out as
+/// `<hub_dir>/models--<org>--<name>/refs/main` (holding a commit hash) and
+/// `<hub_dir>/models--<org>--<name>/snapshots/<hash>/<file>`.
+///
+/// Returns `None` unless all three files are present. Reads only, never
+/// downloads.
+pub fn hf_cache_lookup(hub_dir: &Path, model_id: &str) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    // A model id is "<org>/<name>": refuse anything that could leave hub_dir.
+    if model_id.is_empty() || model_id.contains("..") || model_id.contains('\\') {
+        return None;
+    }
+    let repo_dir = hub_dir.join(format!("models--{}", model_id.replace('/', "--")));
+    let hash = std::fs::read_to_string(repo_dir.join("refs").join("main")).ok()?;
+    let hash = hash.trim();
+    if hash.is_empty() || hash.contains(['/', '\\']) || hash.contains("..") {
+        return None;
+    }
+    let snapshot = repo_dir.join("snapshots").join(hash);
+    let file = |name: &str| {
+        let path = snapshot.join(name);
+        path.exists().then_some(path)
+    };
+    Some((
+        file("tokenizer.json")?,
+        file("config.json")?,
+        file("model.safetensors")?,
+    ))
 }
 
 /// Return (and create) ecotokens' own model cache directory for `model_id`.
