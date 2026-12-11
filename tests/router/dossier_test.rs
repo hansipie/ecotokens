@@ -1,6 +1,6 @@
 #[path = "common.rs"]
 mod common;
-use common::{run_ecotokens, stderr_of, stdout_of, temp_config_home, ConfigHome};
+use common::{git_env, run_ecotokens, stderr_of, stdout_of, temp_config_home, ConfigHome};
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,10 +10,16 @@ use ecotokens::handoff::Status;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+fn git_command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    git_env::without_repo_env(&mut cmd);
+    cmd.current_dir(dir);
+    cmd
+}
+
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = git_command(dir)
         .args(args)
-        .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@example.com")
         .env("GIT_COMMITTER_NAME", "t")
@@ -25,6 +31,34 @@ fn git(dir: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Issue #169: under `git commit -a`, the pre-commit hook gets
+/// `GIT_INDEX_FILE` pointing at the real repository's `index.lock`. The test
+/// helpers must keep git on the temporary repository's own index.
+#[test]
+fn git_helpers_ignore_an_inherited_index_file() {
+    let decoy = TempDir::new().unwrap();
+    let decoy_index = decoy.path().join("index.lock");
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("lib.rs"), "fn f() {}\n").unwrap();
+
+    // What a hook would hand down: the variable is already in the
+    // environment the command starts from.
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_INDEX_FILE", &decoy_index);
+    git_env::without_repo_env(&mut cmd);
+    let out = cmd.args(["add", "."]).current_dir(&root).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(!decoy_index.exists(), "git wrote the inherited index file");
+    assert!(root.join(".git").join("index").exists());
 }
 
 /// A repository with one commit and one uncommitted edit.
