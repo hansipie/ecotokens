@@ -3878,10 +3878,10 @@ fn cmd_watch(
                 break;
             }
             if let Some(binary) = daemon::self_exe::replaced_binary() {
-                log_line(&format!(
+                log_line(&daemon::watcher::watch_log_message(&format!(
                     "ecotokens watch: binary replaced on disk, restarting on {}",
                     binary.display()
-                ));
+                )));
                 replacement = Some(binary);
                 break;
             }
@@ -3896,7 +3896,12 @@ fn cmd_watch(
         #[cfg(unix)]
         if let Some(binary) = replacement {
             let err = daemon::self_exe::reexec(&binary);
-            log_line(&format!("ecotokens watch: restart failed: {err}"));
+            // The log is removed with the watcher entry just below: stderr
+            // (the systemd journal) is where this message survives.
+            eprintln!("ecotokens watch: restart failed: {err}");
+            log_line(&daemon::watcher::watch_log_message(&format!(
+                "ecotokens watch: restart failed: {err}"
+            )));
         }
         #[cfg(not(unix))]
         let _ = replacement;
