@@ -468,10 +468,19 @@ fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
     // A watcher can call indexing repeatedly while the provider is down. The
     // saved timestamps and retry backoff avoid repeating the full embed pass.
     let retry = idx.path().join("hnsw_retry.json");
-    assert!(retry.exists(), "failed model rebuild should schedule a retry");
+    assert!(
+        retry.exists(),
+        "failed model rebuild should schedule a retry"
+    );
     let next = index_directory(opts.clone()).unwrap();
-    assert_eq!(next.file_count, 0, "unchanged files should stay incremental");
-    assert_eq!(next.embed_failed_count, 0, "cooldown should skip embedding calls");
+    assert_eq!(
+        next.file_count, 0,
+        "unchanged files should stay incremental"
+    );
+    assert_eq!(
+        next.embed_failed_count, 0,
+        "cooldown should skip embedding calls"
+    );
     assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old-model");
 
     // Simulate the retry deadline elapsing, then recover the provider.
