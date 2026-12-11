@@ -285,11 +285,11 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         }};
     }
 
+    // The existing HNSW index is only replaced once the new provider has
+    // produced vectors (see the final branch below); deleting it here would
+    // leave the semantic search empty when the new provider is unreachable.
     if model_changed {
         log!("ecotokens: embedding model changed — rebuilding semantic index");
-        remove_stale!("hnsw_index.bin");
-        remove_stale!("hnsw_meta.json");
-        remove_stale!("embeddings.json");
         remove_stale!("semantic_manifest.json");
     }
 
@@ -373,7 +373,8 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     );
     // Seed with existing embeddings so unchanged chunks keep their vectors.
     // Prefer hnsw_index.bin (current format); fall back to legacy embeddings.json.
-    let mut embeddings: HashMap<String, Vec<f32>> = if opts.reset {
+    // Vectors from a different model must not be reused for the new model.
+    let mut embeddings: HashMap<String, Vec<f32>> = if opts.reset || model_changed {
         HashMap::new()
     } else {
         HnswIndex::load(&opts.index_dir)
@@ -577,6 +578,11 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         };
         let _ = meta.save(&opts.index_dir);
         (vector_count as u32, Some(model_id))
+    } else if embeds && embed_failed_count > 0 {
+        // The provider failed for every chunk it was asked about: keep the
+        // previous index on disk rather than wiping it. It is retried on the
+        // next run (the stored model id still differs, or vectors are missing).
+        (0, None)
     } else {
         let _ = std::fs::remove_file(opts.index_dir.join("hnsw_index.bin"));
         let _ = std::fs::remove_file(opts.index_dir.join("hnsw_meta.json"));

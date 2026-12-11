@@ -362,6 +362,58 @@ fn chunks_the_embedding_provider_cannot_embed_are_counted() {
     assert_eq!(index(EmbedProvider::None).embed_failed_count, 0);
 }
 
+#[test]
+fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    let src = TempDir::new().unwrap();
+    make_fixture(&src);
+    let idx = TempDir::new().unwrap();
+
+    // Existing semantic index built with an older model.
+    index_directory(IndexOptions {
+        reset: true,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+    HnswIndex::build(&[("main.rs::main#fn".to_string(), vec![1.0, 0.0])])
+        .save(idx.path())
+        .unwrap();
+    HnswMeta {
+        model_id: "old-model".to_string(),
+        dimension: 2,
+        vector_count: 1,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    // The new provider is unreachable: the existing index must survive.
+    let stats = index_directory(IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::Ollama {
+            url: "http://127.0.0.1:1".to_string(),
+            model: "new-model".to_string(),
+        },
+        log_tx: None,
+    })
+    .unwrap();
+
+    assert!(stats.embed_failed_count > 0);
+    assert!(
+        HnswIndex::load(idx.path()).is_some(),
+        "HNSW index was wiped although the new provider produced no vectors"
+    );
+}
+
 /// Segment ids that `meta.json` still references, as 32-char hex file prefixes.
 fn live_segment_ids(index_dir: &std::path::Path) -> std::collections::HashSet<String> {
     let meta: serde_json::Value =
