@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Auto-watch watchers outliving their sessions**: a watcher only stopped when its session count dropped to zero, but every `SessionStart` added one, including compactions, which have no matching `SessionEnd`, and a session closed without its end hook (terminal closed, crash) was never released. Watchers for projects with no open session kept running for days, holding gigabytes of memory. Sessions are now identified by the agent process that hosts them (Claude Code, Pi, Hermes, Qwen Code), or by the harness session id when the process cannot be told: a session reopened by `/clear`, compaction or resume is counted once, and one whose agent has exited is dropped. Every minute, a background watcher checks for agents that have exited and stops once none of its sessions is left. Counts written by older versions are still honoured but cannot be checked: run `ecotokens watch --stop <dir>` once for a watcher that is left over.
+- **Watchers running a replaced binary**: after `cargo install` or `ecotokens update`, running watchers kept the old code until they were stopped. A background watcher now notices within a minute that its binary was replaced and restarts on the new one in place, keeping its PID, systemd unit and sessions.
+
 ## [0.34.0] - 2026-12-11
 
 ### Added

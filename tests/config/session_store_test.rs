@@ -56,7 +56,7 @@ fn child_session_reuses_live_parent_watcher() {
     store.increment("/vault");
     store.register_watcher("/vault", live_pid(), None);
 
-    let decision = store.increment_for_session("/vault/projects/petales");
+    let decision = store.open_session("/vault/projects/petales", None);
 
     assert_eq!(decision.watch_path, "/vault");
     assert!(!decision.needs_watcher);
@@ -75,7 +75,7 @@ fn child_session_restarts_parent_watch_when_parent_entry_exists_without_live_wat
     assert!(!store.0.contains_key("/vault"));
 
     // No ancestor entry exists: a new watcher is needed for the child path itself.
-    let decision = store.increment_for_session("/vault/projects/petales");
+    let decision = store.open_session("/vault/projects/petales", None);
 
     assert_eq!(decision.watch_path, "/vault/projects/petales");
     assert!(decision.needs_watcher);
@@ -151,9 +151,9 @@ fn child_session_decrements_parent_watcher_when_reused() {
     let mut store = SessionStore::default();
     store.increment("/vault");
     store.register_watcher("/vault", 42, None);
-    store.increment_for_session("/vault/projects/petales");
+    store.open_session("/vault/projects/petales", None);
 
-    let pid = store.decrement_for_session("/vault/projects/petales");
+    let pid = store.close_session("/vault/projects/petales", None);
 
     assert!(
         pid.is_none(),
@@ -218,6 +218,7 @@ fn cleanup_dead_removes_entry_with_no_sessions_and_dead_watcher() {
             watcher_pid: Some(dead_pid()),
             log_file: None,
             started_at: None,
+            owners: Default::default(),
         },
     );
     store.cleanup_dead();
@@ -312,4 +313,189 @@ fn auto_watch_refuses_hidden_directories_under_home_even_with_git() {
     std::fs::create_dir_all(app.join(".git")).unwrap();
     assert!(auto_watch_refusal(&home.path().join(".hermes"), Some(home.path())).is_some());
     assert!(auto_watch_refusal(&app, Some(home.path())).is_some());
+}
+
+// ── identified sessions (one count per agent process) ─────────────────────────
+
+use ecotokens::config::session_store::{
+    find_owner_pid, parse_stat_field, process_start_ticks, SessionIdentity, SessionOwner,
+};
+
+fn owner(pid: u32, start_ticks: Option<u64>) -> SessionIdentity {
+    SessionIdentity::new(Some(SessionOwner { pid, start_ticks }), None).unwrap()
+}
+
+fn live_owner() -> SessionIdentity {
+    owner(live_pid(), process_start_ticks(live_pid()))
+}
+
+#[test]
+fn same_agent_reopening_a_session_is_counted_once() {
+    // startup, then compaction and resume in the same Claude Code process:
+    // each fires SessionStart, but there is still a single session.
+    let mut store = SessionStore::default();
+    let id = live_owner();
+    let first = store.open_session("/project", Some(&id));
+    store.register_watcher("/project", live_pid(), None);
+    let again = store.open_session("/project", Some(&id));
+    store.open_session("/project", Some(&id));
+
+    assert!(first.needs_watcher);
+    assert!(!again.needs_watcher, "the live watcher is reused");
+    assert_eq!(store.0["/project"].sessions, 1);
+
+    let pid = store.close_session("/project", Some(&id));
+    assert_eq!(
+        pid,
+        Some(live_pid()),
+        "last session closed stops the watcher"
+    );
+    assert!(!store.0.contains_key("/project"));
+}
+
+#[test]
+fn closing_one_agent_keeps_the_watcher_for_another() {
+    let mut store = SessionStore::default();
+    let a = owner(live_pid(), Some(1));
+    let b = SessionIdentity::new(None, Some("session-b")).unwrap();
+    store.open_session("/project", Some(&a));
+    store.open_session("/project", Some(&b));
+    store.register_watcher("/project", live_pid(), None);
+
+    assert_eq!(store.close_session("/project", Some(&a)), None);
+    assert_eq!(store.0["/project"].sessions, 1);
+}
+
+#[test]
+fn unknown_identity_never_releases_another_agents_session() {
+    let mut store = SessionStore::default();
+    store.open_session("/project", Some(&live_owner()));
+    store.register_watcher("/project", live_pid(), None);
+
+    let stranger = SessionIdentity::new(None, Some("never-opened")).unwrap();
+    assert_eq!(store.close_session("/project", Some(&stranger)), None);
+    assert_eq!(store.close_session("/project", None), None);
+    assert_eq!(store.0["/project"].sessions, 1);
+}
+
+#[test]
+fn unknown_identity_releases_a_session_counted_by_an_older_version() {
+    let mut store = SessionStore::default();
+    store.increment("/project"); // anonymous count, as older versions stored it
+    store.register_watcher("/project", live_pid(), None);
+
+    let id = live_owner();
+    assert_eq!(store.close_session("/project", Some(&id)), Some(live_pid()));
+}
+
+#[test]
+fn agent_that_exited_without_session_end_is_pruned_and_its_watcher_stopped() {
+    let mut store = SessionStore::default();
+    store.open_session("/project", Some(&owner(dead_pid(), None)));
+    store.register_watcher("/project", live_pid(), None);
+
+    let stopped = store.prune_dead_owners();
+    assert_eq!(stopped, vec![("/project".to_string(), live_pid())]);
+    assert!(!store.0.contains_key("/project"));
+}
+
+#[test]
+fn live_agent_is_not_pruned() {
+    let mut store = SessionStore::default();
+    store.open_session("/project", Some(&live_owner()));
+    store.register_watcher("/project", live_pid(), None);
+
+    assert!(store.prune_dead_owners().is_empty());
+    assert_eq!(store.0["/project"].sessions, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recycled_pid_with_another_start_time_counts_as_exited() {
+    let mut store = SessionStore::default();
+    let real = process_start_ticks(live_pid()).expect("/proc is readable");
+    store.open_session("/project", Some(&owner(live_pid(), Some(real + 1))));
+    store.register_watcher("/project", live_pid(), None);
+
+    assert_eq!(store.prune_dead_owners().len(), 1);
+}
+
+#[test]
+fn pruning_keeps_anonymous_sessions_and_manual_watchers() {
+    let mut store = SessionStore::default();
+    // A watcher started by hand: no session at all.
+    store.register_watcher("/manual", live_pid(), None);
+    // A dead agent plus an anonymous session on the same watcher.
+    store.increment("/mixed");
+    store.open_session("/mixed", Some(&owner(dead_pid(), None)));
+    store.register_watcher("/mixed", live_pid(), None);
+
+    assert!(store.prune_dead_owners().is_empty());
+    assert!(store.0.contains_key("/manual"));
+    assert_eq!(store.0["/mixed"].sessions, 1);
+}
+
+#[test]
+fn store_written_by_an_older_version_still_loads() {
+    let json = r#"{"/p":{"sessions":3,"watcher_pid":42,"log_file":null,"started_at":null}}"#;
+    let store: SessionStore = serde_json::from_str(json).unwrap();
+    assert_eq!(store.0["/p"].sessions, 3);
+    assert_eq!(store.0["/p"].anonymous_sessions(), 3);
+}
+
+#[test]
+fn identity_prefers_the_owner_process_over_the_session_id() {
+    let id = SessionIdentity::new(
+        Some(SessionOwner {
+            pid: 7,
+            start_ticks: Some(99),
+        }),
+        Some("abc"),
+    )
+    .unwrap();
+    assert_eq!(id.key, "pid:7:99");
+    assert!(id.is_process_bound());
+
+    let id = SessionIdentity::new(None, Some(" abc ")).unwrap();
+    assert_eq!(id.key, "sid:abc");
+    assert!(!id.is_process_bound());
+
+    assert!(SessionIdentity::new(None, Some("")).is_none());
+    assert!(SessionIdentity::new(None, None).is_none());
+}
+
+// ── owner process detection ───────────────────────────────────────────────────
+
+fn tree(pid: u32) -> Option<(String, u32)> {
+    // 500 sh -> 400 bash -> 300 claude -> 200 bash -> 2 systemd
+    match pid {
+        500 => Some(("sh".into(), 400)),
+        400 => Some(("bash".into(), 300)),
+        300 => Some(("claude".into(), 200)),
+        200 => Some(("bash".into(), 2)),
+        2 => Some(("systemd".into(), 1)),
+        600 => Some(("bash".into(), 2)),
+        _ => None,
+    }
+}
+
+#[test]
+fn owner_is_the_first_ancestor_that_is_not_a_shell() {
+    assert_eq!(find_owner_pid(500, tree), Some(300));
+    assert_eq!(find_owner_pid(300, tree), Some(300));
+}
+
+#[test]
+fn no_owner_when_only_shells_lead_to_systemd_or_init() {
+    assert_eq!(find_owner_pid(600, tree), None);
+    assert_eq!(find_owner_pid(1, tree), None);
+    assert_eq!(find_owner_pid(999, tree), None, "unreadable process");
+}
+
+#[test]
+fn stat_fields_are_counted_after_the_command_name() {
+    let stat = "1234 (my (odd) cmd) S 77 1 1 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 555 0 0";
+    assert_eq!(parse_stat_field(stat, 4), Some(77), "ppid");
+    assert_eq!(parse_stat_field(stat, 22), Some(555), "starttime");
+    assert_eq!(parse_stat_field(stat, 2), None);
 }
