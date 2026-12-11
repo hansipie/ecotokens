@@ -12,6 +12,9 @@ use ecotokens::router::hook::HookEnv;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "../git_env.rs"]
+pub mod git_env;
+
 fn choice(value: &str, confidence: f64) -> Answer {
     Answer::Choice(ChoiceAnswer {
         choice: value.to_string(),
@@ -259,6 +262,8 @@ pub fn run_ecotokens(
     use std::process::{Command, Stdio};
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ecotokens"));
+    // The binary runs git (e.g. `router dossier`) in the test's repository.
+    git_env::without_repo_env(&mut cmd);
     cmd.args(args)
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))

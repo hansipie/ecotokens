@@ -1,3 +1,6 @@
+#[path = "../git_env.rs"]
+mod git_env;
+
 use ecotokens::filter::{detect_family, project_root_for_cwd};
 use ecotokens::metrics::store::CommandFamily;
 use std::process::Command;
@@ -220,7 +223,7 @@ fn temp_non_git_cwd_has_no_project_root() {
 #[test]
 fn temp_git_repo_keeps_project_root() {
     let dir = tempfile::tempdir().unwrap();
-    let output = Command::new("git")
+    let output = git_env::without_repo_env(&mut Command::new("git"))
         .args(["init"])
         .current_dir(dir.path())
         .output()

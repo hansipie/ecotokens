@@ -1,3 +1,6 @@
+#[path = "../git_env.rs"]
+mod git_env;
+
 use chrono::{Duration, Utc};
 use ecotokens::config::Settings;
 use ecotokens::jev::stats::{
@@ -193,7 +196,7 @@ fn old_database_without_project_column_is_migrated_and_old_calls_have_no_project
 #[test]
 fn project_key_of_a_sub_directory_is_its_git_root() {
     let dir = tempfile::tempdir().unwrap();
-    let init = std::process::Command::new("git")
+    let init = git_env::without_repo_env(&mut std::process::Command::new("git"))
         .args(["init", "-q"])
         .current_dir(dir.path())
         .output()
