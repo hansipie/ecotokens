@@ -95,6 +95,19 @@ fn private_key_block_is_held_until_its_end() {
 }
 
 #[test]
+fn pgp_private_key_block_is_masked_as_a_whole() {
+    let lines = [
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\n",
+        &format!("{KEY_BODY}\n"),
+        "-----END PGP PRIVATE KEY BLOCK-----\n",
+        "after\n",
+    ];
+    let mut m = StderrMasker::default();
+    let streamed = mask_all(&mut m, &lines);
+    assert_eq!(streamed, "[PRIVATE_KEY]\nafter\n");
+}
+
+#[test]
 fn unterminated_private_key_block_is_redacted() {
     let mut m = StderrMasker::default();
     let out = mask_all(

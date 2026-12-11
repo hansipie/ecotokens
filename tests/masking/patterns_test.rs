@@ -358,6 +358,10 @@ fn pem_private_key_body_does_not_survive_for_all_header_types() {
         "RSA PRIVATE KEY",
         "EC PRIVATE KEY",
         "OPENSSH PRIVATE KEY",
+        "SSH2 ENCRYPTED PRIVATE KEY",
+        "PGP PRIVATE KEY BLOCK",
+        // Tolerated by the original pattern; must keep being masked.
+        " PRIVATE KEY",
     ] {
         let input = format!("-----BEGIN {kind}-----\n{BODY}\n-----END {kind}-----");
         let (out, redacted) = mask(&input);
@@ -366,6 +370,16 @@ fn pem_private_key_body_does_not_survive_for_all_header_types() {
             "key body survived masking for '{kind}': got: {out}"
         );
         assert!(redacted, "not flagged as redacted for '{kind}'");
+    }
+}
+
+#[test]
+fn pem_public_blocks_are_not_masked() {
+    for kind in ["PUBLIC KEY", "CERTIFICATE", "PGP PUBLIC KEY BLOCK"] {
+        let input = format!("-----BEGIN {kind}-----\nMIIBIjANBgkqhkiG9w0B\n-----END {kind}-----");
+        let (out, redacted) = mask(&input);
+        assert_eq!(out, input, "'{kind}' should be left as is");
+        assert!(!redacted);
     }
 }
 
