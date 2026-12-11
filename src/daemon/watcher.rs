@@ -44,6 +44,10 @@ pub fn watch_directory(
             Ok(()) | Err(mpsc::TryRecvError::Disconnected) => break,
             Err(mpsc::TryRecvError::Empty) => {}
         }
+        // A SIGTERM/SIGINT caught by `shutdown::install`: no new indexing run.
+        if crate::daemon::shutdown::requested() {
+            break;
+        }
 
         // Drainer les événements notify
         while let Ok(event) = notify_rx.try_recv() {

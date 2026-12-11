@@ -40,6 +40,8 @@ chrono = { version = "0.4", features = ["serde"] }
 
 # P3 — index BM25 + symbolic
 tantivy = "0.27"
+# Lock file serializing index writers; the version tantivy already uses.
+fs4 = "0.13"
 ignore = "0.4"          # gitignore-aware file walker
 tree-sitter = "0.27"
 globset = "0.4"
@@ -70,6 +72,8 @@ webpki-root-certs = "1"
 # Daemonization for background watch
 [target.'cfg(unix)'.dependencies]
 daemonize = "0.5"
+# Graceful watcher stop on SIGTERM/SIGINT; already in the tree through crossterm.
+signal-hook = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

@@ -2,8 +2,9 @@ use chrono;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use tantivy::directory::error::OpenWriteError;
 use tantivy::schema::*;
 use tantivy::{doc, Index, IndexWriter, Term};
 
@@ -250,7 +251,97 @@ fn compact_index(index: &Index, writer: IndexWriter) {
 /// chunks that an earlier run left without a vector.
 const RETRY_FAILURE_LIMIT: u32 = 3;
 
+/// The lock file serializing the indexing runs on `index_dir`: a sibling of the
+/// directory, not a file inside it, as `--reset` removes the directory.
+pub fn index_lock_path(index_dir: &Path) -> PathBuf {
+    let normalized: PathBuf = index_dir.components().collect();
+    let mut name = normalized.into_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// Takes the lock serializing the indexing runs on `index_dir`, waiting for a
+/// run in progress (the watcher, a manual `ecotokens index`) to finish.
+///
+/// Tantivy reads `.managed.json` when the index is opened, before its own
+/// writer lock is taken: a run that opened the index while another one was
+/// committing would keep a stale managed list, and its garbage collection could
+/// drop the other run's files from it, leaving them on disk forever. Taking
+/// this lock before opening the index makes every run load a fresh list.
+fn lock_index(index_dir: &Path) -> std::io::Result<std::fs::File> {
+    let path = index_lock_path(index_dir);
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    // Called through the trait: `File` has inherent methods of the same names
+    // since Rust 1.89, above the MSRV.
+    use fs4::fs_std::FileExt;
+    if !FileExt::try_lock_exclusive(&file)? {
+        eprintln!("ecotokens index: waiting for another indexing run on this index…");
+        FileExt::lock_exclusive(&file)?;
+    }
+    Ok(file)
+}
+
+/// Deletes the `<segment>.<opstamp>.del` files that the last committed meta
+/// does not reference. `garbage_collect_files` only deletes the files listed in
+/// `.managed.json`; a power loss, or an index copied without an up-to-date
+/// list, can leave an unlisted one behind, and the next commit that reaches the
+/// same opstamp then fails with `FileAlreadyExists` on every run.
+///
+/// Must run while holding the index lock and the tantivy writer, before any
+/// commit: no other run can be writing a delete file at that point.
+fn remove_unreferenced_delete_files(index: &Index, index_dir: &Path) {
+    let Ok(metas) = index.searchable_segment_metas() else {
+        return;
+    };
+    let referenced: HashSet<PathBuf> = metas
+        .iter()
+        .filter(|m| m.has_deletes())
+        .map(|m| m.relative_path(tantivy::index::SegmentComponent::Delete))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(index_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = PathBuf::from(entry.file_name());
+        if name.extension().is_some_and(|e| e == "del") && !referenced.contains(&name) {
+            if let Err(err) = std::fs::remove_file(entry.path()) {
+                eprintln!(
+                    "ecotokens index: could not remove leftover {}: {err}",
+                    name.display()
+                );
+            }
+        }
+    }
+}
+
+/// Indexes `opts.path`, see [`index_directory_until`]. Stops early, keeping
+/// the work done so far, when the process receives SIGTERM or SIGINT and
+/// [`crate::daemon::shutdown::install`] was called.
 pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
+    index_directory_until(opts, crate::daemon::shutdown::flag())
+}
+
+/// Indexes `opts.path`, one run at a time per index directory.
+///
+/// When `cancel` becomes true the walk stops at the next file: the files
+/// indexed so far are committed and the side files saved, the files not
+/// reached keep their previous state, and no file is treated as deleted.
+pub fn index_directory_until(
+    opts: IndexOptions,
+    cancel: &AtomicBool,
+) -> tantivy::Result<IndexStats> {
+    let _lock = lock_index(&opts.index_dir)?;
+    index_directory_locked(opts, cancel)
+}
+
+fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::Result<IndexStats> {
     // If the embedding model changed, invalidate the existing HNSW index by
     // treating it as a full reset for the embeddings (but keep BM25 incremental).
     let current_model_id = match &opts.embed_provider {
@@ -331,6 +422,7 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         Ok(_) => {}
         Err(err) => eprintln!("ecotokens index: leftover cleanup failed: {err}"),
     }
+    remove_unreferenced_delete_files(&index, &opts.index_dir);
 
     // Paths the previous run indexed. Kept apart from `timestamps`, which a
     // model change empties to re-embed everything: deletions are still found
@@ -387,7 +479,12 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         .filter_entry(|e| e.depth() == 0 || !is_noisy_entry(e))
         .build();
 
+    let mut interrupted = false;
     for entry in walker {
+        if cancel.load(Ordering::Relaxed) {
+            interrupted = true;
+            break;
+        }
         let entry = match entry {
             Ok(e) => e,
             Err(_) => continue,
@@ -521,16 +618,32 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         file_count += 1;
     }
 
+    if interrupted {
+        log!("ecotokens index: interrupted, saving the files indexed so far");
+        // The files not reached are not deleted: keep what the previous run
+        // knew of them, so a deletion is still found by a later run even when
+        // this one emptied `timestamps` for a model change. A file kept this
+        // way without its vectors gets them back through the retry above.
+        for (p, mtime) in &previous_timestamps {
+            timestamps.entry(p.clone()).or_insert(*mtime);
+        }
+    }
+
     // Remove docs for files that no longer exist, including those only the
     // previous run knew about (`timestamps` starts empty on a model change).
-    let deleted: Vec<String> = timestamps
-        .keys()
-        .chain(previous_timestamps.keys())
-        .filter(|p| !seen_paths.contains(*p))
-        .cloned()
-        .collect::<HashSet<String>>()
-        .into_iter()
-        .collect();
+    // An interrupted walk did not see every file: it deletes nothing.
+    let deleted: Vec<String> = if interrupted {
+        Vec::new()
+    } else {
+        timestamps
+            .keys()
+            .chain(previous_timestamps.keys())
+            .filter(|p| !seen_paths.contains(*p))
+            .cloned()
+            .collect::<HashSet<String>>()
+            .into_iter()
+            .collect()
+    };
     for p in &deleted {
         let term = Term::from_field_text(file_path_field, p.as_str());
         writer.delete_term(term);
@@ -541,13 +654,28 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         semantic_manifest.files.remove(&p);
     }
 
-    writer.commit()?;
+    if let Err(err) = writer.commit() {
+        if matches!(
+            err,
+            tantivy::TantivyError::OpenWriteError(OpenWriteError::FileAlreadyExists(_))
+        ) {
+            log!(
+                "ecotokens index: commit blocked by a leftover index file; \
+                 if this persists, rebuild with `ecotokens index --reset`"
+            );
+        }
+        return Err(err);
+    }
     compact_index(&index, writer);
 
     save_timestamps(&opts.index_dir, &timestamps);
     save_semantic_manifest(&opts.index_dir, &semantic_manifest);
 
-    embeddings.retain(|id, _| seen_chunk_ids.contains(id));
+    // An interrupted walk did not list the chunks of the files it did not
+    // reach: their vectors stay.
+    if !interrupted {
+        embeddings.retain(|id, _| seen_chunk_ids.contains(id));
+    }
 
     // Build HNSW index when embeddings are available.
     let (final_vector_count, final_embed_model) = if !embeddings.is_empty() {
