@@ -6,8 +6,8 @@ use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::Term;
 use tantivy::{Index, ReloadPolicy, TantivyDocument};
 
-use super::embed::{cosine_similarity, embed_text, load_embeddings};
-use super::hnsw::HnswIndex;
+use super::embed::{configured_model_id, cosine_similarity, embed_text, load_embeddings};
+use super::hnsw::{HnswIndex, HnswMeta};
 use super::index::build_schema;
 
 #[derive(Debug, Clone)]
@@ -99,8 +99,21 @@ pub fn search_index(opts: SearchOptions) -> tantivy::Result<Vec<SearchResult>> {
     let top_docs = searcher.search(&query, &TopDocs::with_limit(fetch_k).order_by_score())?;
 
     // ── Vector retrieval (best-effort; never blocks BM25 path) ────────────────
-    let query_embedding = embed_text(&opts.query, &opts.embed_provider);
-    let hnsw_index = HnswIndex::load_cached(&opts.index_dir);
+    let model_mismatch = configured_model_id(&opts.embed_provider)
+        .zip(HnswMeta::load(&opts.index_dir).map(|meta| meta.model_id))
+        .is_some_and(|(current, stored)| current != stored);
+    // A query vector from another model is not comparable even when both
+    // models happen to emit vectors with the same dimension.
+    let query_embedding = if model_mismatch {
+        None
+    } else {
+        embed_text(&opts.query, &opts.embed_provider)
+    };
+    let hnsw_index = if model_mismatch {
+        None
+    } else {
+        HnswIndex::load_cached(&opts.index_dir)
+    };
     let vector_hits: std::collections::HashMap<String, f32> =
         if let (Some(ref qvec), Some(ref idx)) = (&query_embedding, &hnsw_index) {
             idx.search(qvec, fetch_k).into_iter().collect()
@@ -109,7 +122,10 @@ pub fn search_index(opts: SearchOptions) -> tantivy::Result<Vec<SearchResult>> {
         };
 
     // Legacy embeddings.json support (pre-HNSW chunks)
-    let stored_embeddings = if query_embedding.is_some() && hnsw_index.is_none() {
+    let stored_embeddings = if !model_mismatch
+        && query_embedding.is_some()
+        && hnsw_index.is_none()
+    {
         load_embeddings(&opts.index_dir)
     } else {
         std::collections::HashMap::new()

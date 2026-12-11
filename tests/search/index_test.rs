@@ -20,6 +20,48 @@ fn make_fixture(dir: &TempDir) {
     .unwrap();
 }
 
+fn start_embedding_server() -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind embedding server");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).expect("read embedding request");
+                    let body = r#"{"embedding":[0.1,0.2,0.3,0.4]}"#;
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\n\
+                         Content-Type: application/json\r\n\
+                         Content-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("send embedding response");
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("embedding server: {e}"),
+            }
+        }
+    });
+    (url, stop, server)
+}
+
 #[test]
 fn index_empty_directory_succeeds() {
     let src = TempDir::new().unwrap();
@@ -394,6 +436,97 @@ fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
     .unwrap();
 
     // The new provider is unreachable: the existing index must survive.
+    let new_provider = EmbedProvider::Ollama {
+        url: "http://127.0.0.1:1".to_string(),
+        model: "new-model".to_string(),
+    };
+    let opts = IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: new_provider.clone(),
+        log_tx: None,
+    };
+    let stats = index_directory(opts.clone()).unwrap();
+
+    assert!(stats.embed_failed_count > 0);
+    let kept_embeddings = HnswIndex::load(idx.path())
+        .expect("HNSW index was wiped although the new provider produced no vectors")
+        .to_embeddings();
+    assert_eq!(
+        kept_embeddings
+            .get("main.rs::main#fn")
+            .map(Vec::as_slice),
+        Some(&[1.0, 0.0][..]),
+        "the previous model's vectors should remain untouched"
+    );
+    assert_eq!(
+        HnswMeta::load(idx.path()).unwrap().model_id,
+        "old-model",
+        "a failed rebuild must not claim the old vectors belong to the new model"
+    );
+
+    // A watcher can call indexing repeatedly while the provider is down. The
+    // saved timestamps and retry backoff avoid repeating the full embed pass.
+    let retry = idx.path().join("hnsw_retry.json");
+    assert!(retry.exists(), "failed model rebuild should schedule a retry");
+    let next = index_directory(opts.clone()).unwrap();
+    assert_eq!(next.file_count, 0, "unchanged files should stay incremental");
+    assert_eq!(next.embed_failed_count, 0, "cooldown should skip embedding calls");
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old-model");
+
+    // Simulate the retry deadline elapsing, then recover the provider.
+    let mut retry_state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&retry).unwrap()).unwrap();
+    retry_state["retry_at"] = serde_json::json!(0);
+    fs::write(&retry, serde_json::to_vec(&retry_state).unwrap()).unwrap();
+    let (url, stop, server) = start_embedding_server();
+    let mut recovered_opts = opts;
+    recovered_opts.embed_provider = EmbedProvider::Ollama {
+        url,
+        model: "new-model".to_string(),
+    };
+    let recovered = index_directory(recovered_opts).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.join().unwrap();
+    assert_eq!(recovered.embed_failed_count, 0);
+    assert!(recovered.vector_count > 0);
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "new-model");
+    assert!(!retry.exists(), "successful rebuild should clear retry state");
+}
+
+#[test]
+fn same_model_outage_does_not_retain_the_old_index_after_file_changes() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    fs::write(src.path().join("main.rs"), "fn main() { println!(\"old\"); }\n").unwrap();
+    index_directory(IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+    HnswIndex::build(&[("main.rs::main#fn".to_string(), vec![1.0, 0.0])])
+        .save(idx.path())
+        .unwrap();
+    HnswMeta {
+        model_id: "same-model".to_string(),
+        dimension: 2,
+        vector_count: 1,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fs::write(src.path().join("main.rs"), "fn main() { println!(\"new\"); }\n").unwrap();
     let stats = index_directory(IndexOptions {
         reset: false,
         path: src.path().to_path_buf(),
@@ -401,17 +534,15 @@ fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
         progress: None,
         embed_provider: EmbedProvider::Ollama {
             url: "http://127.0.0.1:1".to_string(),
-            model: "new-model".to_string(),
+            model: "same-model".to_string(),
         },
         log_tx: None,
     })
     .unwrap();
 
     assert!(stats.embed_failed_count > 0);
-    assert!(
-        HnswIndex::load(idx.path()).is_some(),
-        "HNSW index was wiped although the new provider produced no vectors"
-    );
+    assert!(HnswIndex::load(idx.path()).is_none());
+    assert!(HnswMeta::load(idx.path()).is_none());
 }
 
 /// Segment ids that `meta.json` still references, as 32-char hex file prefixes.

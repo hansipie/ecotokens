@@ -106,3 +106,38 @@ fn search_returns_only_bm25_chunks() {
         "with EmbedProvider::None, all results should have retrieval_source=Bm25"
     );
 }
+
+#[test]
+fn search_skips_hnsw_vectors_built_by_a_different_model() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+    use ecotokens::search::query::RetrievalSource;
+
+    let (_src, idx) = build_fixture_index();
+    HnswIndex::build(&[("auth.rs::authenticate#fn".to_string(), vec![1.0, 0.0])])
+        .save(idx.path())
+        .unwrap();
+    HnswMeta {
+        model_id: "old-model".to_string(),
+        dimension: 2,
+        vector_count: 1,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    let results = search_index(SearchOptions {
+        query: "authentication".to_string(),
+        top_k: 3,
+        index_dir: idx.path().to_path_buf(),
+        embed_provider: EmbedProvider::Candle {
+            model: "new-model".to_string(),
+        },
+    })
+    .unwrap();
+
+    assert!(!results.is_empty());
+    assert!(results
+        .iter()
+        .all(|result| result.retrieval_source == RetrievalSource::Bm25));
+}
