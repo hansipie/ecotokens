@@ -479,3 +479,195 @@ fn is_in_noisy_dir_checks_directories_only() {
         "a file named venv is not a dir"
     );
 }
+
+// ── #174: chunks without a vector are retried, deletions survive a model change
+
+mod issue_174 {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::HnswIndex;
+    use ecotokens::search::index::{index_directory, IndexOptions, IndexStats};
+    use ecotokens::search::query::{search_index, SearchOptions};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// A fake Ollama `/api/embed` endpoint: it answers a vector while it has
+    /// successes left, then fails, and counts the requests it receives.
+    struct FakeOllama {
+        url: String,
+        ok_left: Arc<AtomicUsize>,
+        requests: Arc<AtomicUsize>,
+    }
+
+    impl FakeOllama {
+        fn start(up: bool) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let ok_left = Arc::new(AtomicUsize::new(if up { usize::MAX } else { 0 }));
+            let requests = Arc::new(AtomicUsize::new(0));
+            let (ok_t, requests_t) = (ok_left.clone(), requests.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut buf = [0u8; 65536];
+                    let _ = stream.read(&mut buf);
+                    requests_t.fetch_add(1, Ordering::SeqCst);
+                    let ok = ok_t
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                    let (status, body) = if ok {
+                        ("200 OK", r#"{"embeddings":[[0.6,0.8,0.1]]}"#)
+                    } else {
+                        (
+                            "500 Internal Server Error",
+                            r#"{"error":"model not loaded"}"#,
+                        )
+                    };
+                    let http = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(http.as_bytes());
+                }
+            });
+            Self {
+                url,
+                ok_left,
+                requests,
+            }
+        }
+
+        fn provider(&self, model: &str) -> EmbedProvider {
+            EmbedProvider::Ollama {
+                url: self.url.clone(),
+                model: model.to_string(),
+            }
+        }
+
+        fn set_up(&self, up: bool) {
+            self.ok_left
+                .store(if up { usize::MAX } else { 0 }, Ordering::SeqCst);
+        }
+
+        /// Answer `n` more requests, then fail.
+        fn fail_after(&self, n: usize) {
+            self.ok_left.store(n, Ordering::SeqCst);
+        }
+
+        fn requests(&self) -> usize {
+            self.requests.load(Ordering::SeqCst)
+        }
+    }
+
+    fn index(src: &TempDir, idx: &TempDir, provider: EmbedProvider) -> IndexStats {
+        index_directory(IndexOptions {
+            reset: false,
+            path: src.path().to_path_buf(),
+            index_dir: idx.path().to_path_buf(),
+            progress: None,
+            embed_provider: provider,
+            log_tx: None,
+        })
+        .unwrap()
+    }
+
+    fn vector_count(idx: &TempDir) -> usize {
+        HnswIndex::load(idx.path()).map_or(0, |h| h.len())
+    }
+
+    /// One line-chunked text file per name, each a single chunk.
+    fn write_files(src: &TempDir, names: &[&str]) {
+        for name in names {
+            std::fs::write(src.path().join(name), format!("notes about {name}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn chunks_left_without_a_vector_are_embedded_once_the_provider_is_back() {
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        write_files(&src, &["a.txt", "b.txt"]);
+        let ollama = FakeOllama::start(false);
+
+        let down = index(&src, &idx, ollama.provider("m"));
+        assert_eq!(down.embed_failed_count, 2);
+        assert_eq!(vector_count(&idx), 0);
+
+        // No file changed: before #174 both files were skipped as unchanged
+        // and stayed without a vector until their next edit.
+        ollama.set_up(true);
+        let back = index(&src, &idx, ollama.provider("m"));
+        assert_eq!(back.embed_failed_count, 0);
+        assert_eq!(vector_count(&idx), 2, "missing vectors were not retried");
+
+        // Complete now: a further run sends no request at all.
+        let before = ollama.requests();
+        index(&src, &idx, ollama.provider("m"));
+        assert_eq!(ollama.requests(), before);
+    }
+
+    #[test]
+    fn partial_failure_after_a_model_change_is_retried_on_the_next_run() {
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        write_files(&src, &["a.txt", "b.txt", "c.txt"]);
+        let ollama = FakeOllama::start(true);
+        index(&src, &idx, ollama.provider("old"));
+
+        // The model change re-embeds everything; the provider answers once,
+        // then fails. The stored model becomes "new" with a single vector.
+        ollama.fail_after(1);
+        let partial = index(&src, &idx, ollama.provider("new"));
+        assert_eq!(partial.embed_model.as_deref(), Some("new"));
+        assert_eq!(partial.embed_failed_count, 2);
+        assert_eq!(vector_count(&idx), 1);
+
+        // Same model, no file changed: the two missing vectors are retried.
+        ollama.set_up(true);
+        index(&src, &idx, ollama.provider("new"));
+        assert_eq!(vector_count(&idx), 3, "missing vectors were not retried");
+    }
+
+    #[test]
+    fn a_provider_that_stays_down_costs_a_bounded_number_of_retries_per_run() {
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let names: Vec<String> = (0..10).map(|i| format!("f{i}.txt")).collect();
+        write_files(&src, &names.iter().map(String::as_str).collect::<Vec<_>>());
+        let ollama = FakeOllama::start(false);
+        index(&src, &idx, ollama.provider("m"));
+
+        let before = ollama.requests();
+        let stats = index(&src, &idx, ollama.provider("m"));
+        let retries = ollama.requests() - before;
+        assert!(
+            (1..=3).contains(&retries),
+            "expected at most 3 retry requests for 10 missing chunks, got {retries}"
+        );
+        assert_eq!(stats.embed_failed_count as usize, retries);
+    }
+
+    #[test]
+    fn file_deleted_before_a_model_change_leaves_the_bm25_index() {
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        std::fs::write(src.path().join("keep.txt"), "keep this one\n").unwrap();
+        std::fs::write(src.path().join("gone.txt"), "zanzibar quokka ghost\n").unwrap();
+        let ollama = FakeOllama::start(true);
+        index(&src, &idx, ollama.provider("old"));
+
+        std::fs::remove_file(src.path().join("gone.txt")).unwrap();
+        index(&src, &idx, ollama.provider("new"));
+
+        let hits = search_index(SearchOptions {
+            query: "zanzibar".to_string(),
+            top_k: 5,
+            index_dir: idx.path().to_path_buf(),
+            embed_provider: EmbedProvider::None,
+        })
+        .unwrap();
+        assert!(
+            hits.iter().all(|h| h.file_path != "gone.txt"),
+            "deleted file still in BM25 after the model change: {hits:?}"
+        );
+    }
+}

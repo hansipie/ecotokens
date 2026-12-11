@@ -246,6 +246,10 @@ fn compact_index(index: &Index, writer: IndexWriter) {
     }
 }
 
+/// Consecutive failed retries after which an index run stops retrying the
+/// chunks that an earlier run left without a vector.
+const RETRY_FAILURE_LIMIT: u32 = 3;
+
 pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     // If the embedding model changed, invalidate the existing HNSW index by
     // treating it as a full reset for the embeddings (but keep BM25 incremental).
@@ -311,11 +315,19 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
 
     let mut writer: IndexWriter = index.writer(200_000_000)?;
 
-    // Incremental mode: load per-file timestamps to skip unchanged files
-    let mut timestamps = if opts.reset || model_changed {
+    // Paths the previous run indexed. Kept apart from `timestamps`, which a
+    // model change empties to re-embed everything: deletions are still found
+    // from them, so a file deleted before the model change leaves BM25 (#174).
+    let previous_timestamps = if opts.reset {
         HashMap::new()
     } else {
         load_timestamps(&opts.index_dir)
+    };
+    // Incremental mode: per-file timestamps to skip unchanged files
+    let mut timestamps = if model_changed {
+        HashMap::new()
+    } else {
+        previous_timestamps.clone()
     };
     let mut semantic_manifest = if opts.reset || model_changed {
         SemanticManifest {
@@ -332,6 +344,11 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     let mut chunk_count = 0u32;
     let mut symbolic_chunk_count = 0u32;
     let mut embed_failed_count = 0u32;
+    // Consecutive failed retries of chunks left without a vector by an earlier
+    // run. Retrying stops for this run at RETRY_FAILURE_LIMIT, so a provider
+    // that is down costs a few attempts per run, not one per missing chunk,
+    // while a single chunk the provider always rejects does not block the rest.
+    let mut retry_failures = 0u32;
     let embeds = matches!(
         opts.embed_provider,
         crate::config::settings::EmbedProvider::Candle { .. }
@@ -392,8 +409,13 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         // Skip unchanged files (incremental mode)
         let mtime = file_mtime(path);
         if !opts.reset && timestamps.get(&rel_path) == Some(&mtime) {
+            let retrying = embeds && retry_failures < RETRY_FAILURE_LIMIT;
             if let Some(entry) = semantic_manifest.files.get(&rel_path) {
-                if entry.mtime == mtime {
+                // An unchanged file is skipped unless some of its chunks have
+                // no vector: an earlier run failed to embed them (#174).
+                let complete =
+                    !retrying || entry.chunk_ids.iter().all(|id| embeddings.contains_key(id));
+                if entry.mtime == mtime && complete {
                     seen_chunk_ids.extend(entry.chunk_ids.iter().cloned());
                     continue;
                 }
@@ -403,6 +425,26 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
                 continue;
             };
             let (chunks, _) = semantic_chunks_for_file(path, &rel_path, &content);
+            if retrying {
+                for chunk in &chunks {
+                    if retry_failures >= RETRY_FAILURE_LIMIT {
+                        break;
+                    }
+                    if embeddings.contains_key(&chunk.id) {
+                        continue;
+                    }
+                    match embed_text(&chunk.content, &opts.embed_provider) {
+                        Some(vec) => {
+                            embeddings.insert(chunk.id.clone(), vec);
+                            retry_failures = 0;
+                        }
+                        None => {
+                            embed_failed_count += 1;
+                            retry_failures += 1;
+                        }
+                    }
+                }
+            }
             let chunk_ids: Vec<String> = chunks.into_iter().map(|chunk| chunk.id).collect();
             seen_chunk_ids.extend(chunk_ids.iter().cloned());
             semantic_manifest
@@ -462,11 +504,15 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         file_count += 1;
     }
 
-    // Remove docs for files that no longer exist
+    // Remove docs for files that no longer exist, including those only the
+    // previous run knew about (`timestamps` starts empty on a model change).
     let deleted: Vec<String> = timestamps
         .keys()
+        .chain(previous_timestamps.keys())
         .filter(|p| !seen_paths.contains(*p))
         .cloned()
+        .collect::<HashSet<String>>()
+        .into_iter()
         .collect();
     for p in &deleted {
         let term = Term::from_field_text(file_path_field, p.as_str());
