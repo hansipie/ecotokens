@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **Untyped PKCS#8 private keys are masked**: the private key pattern needed a word such as `RSA` or `EC` before `PRIVATE KEY`, so a `-----BEGIN PRIVATE KEY-----` block was left in clear in filtered output, stderr and saved raw outputs. Any number of type words, including none, is now accepted (#162, thanks @jay23606).
-
 ## [0.34.0] - 2026-12-11
 
 ### Added
@@ -28,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Untyped PKCS#8 private keys are masked**: the private key pattern needed a word such as `RSA` or `EC` before `PRIVATE KEY`, so a `-----BEGIN PRIVATE KEY-----` block was left in clear in filtered output, stderr and saved raw outputs. Any number of type words, including none, is now accepted (#162, thanks @jay23606).
 - **HTTP clients build without system certificates**: reqwest 0.13 trusts only the system certificate store and failed to build any client when it was empty, as in minimal containers. The bundled Mozilla roots are now added to every client, alongside the system ones.
 - **Hugging Face token pattern no longer masks identifiers**: the `hf_` pattern accepted underscores, so long snake_case names such as `hf_cache_lookup_finds_the_main_snapshot` were shown as `[HF_TOKEN]` in command output. It now needs `hf_` followed by 34 or more letters and digits, which still masks real tokens, also when followed by `_suffix`.
 - **Caches and dependency trees are never indexed**: indexing, `count_indexable_files` and the watcher now skip `.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.next` and `.gradle` at any depth, even outside a git repository where `.gitignore` is not applied. A change inside them no longer triggers a re-index.
