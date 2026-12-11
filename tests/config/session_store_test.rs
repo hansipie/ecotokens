@@ -271,3 +271,45 @@ fn round_trip_json() {
     assert_eq!(restored["/project-b"].sessions, 1);
     assert_eq!(restored["/project-b"].watcher_pid, Some(222));
 }
+
+// ── auto_watch_refusal ────────────────────────────────────────────────────────
+
+use ecotokens::config::session_store::auto_watch_refusal;
+
+#[test]
+fn auto_watch_accepts_a_git_project() {
+    let home = tempfile::TempDir::new().unwrap();
+    let project = home.path().join("Code").join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    assert_eq!(auto_watch_refusal(&project, Some(home.path())), None);
+    assert_eq!(
+        auto_watch_refusal(&project.join("src"), Some(home.path())),
+        None,
+        "a subdirectory of a git project is covered"
+    );
+}
+
+#[test]
+fn auto_watch_refuses_a_directory_outside_git() {
+    let home = tempfile::TempDir::new().unwrap();
+    let dir = home.path().join("Documents");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(auto_watch_refusal(&dir, Some(home.path())).is_some());
+}
+
+#[test]
+fn auto_watch_refuses_the_home_directory() {
+    let home = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(home.path().join(".git")).unwrap();
+    assert!(auto_watch_refusal(home.path(), Some(home.path())).is_some());
+}
+
+#[test]
+fn auto_watch_refuses_hidden_directories_under_home_even_with_git() {
+    let home = tempfile::TempDir::new().unwrap();
+    let app = home.path().join(".hermes").join("hermes-agent");
+    std::fs::create_dir_all(app.join(".git")).unwrap();
+    assert!(auto_watch_refusal(&home.path().join(".hermes"), Some(home.path())).is_some());
+    assert!(auto_watch_refusal(&app, Some(home.path())).is_some());
+}

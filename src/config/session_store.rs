@@ -181,6 +181,33 @@ impl SessionStore {
     }
 }
 
+/// Why auto-watch must not start a watcher for a session in `cwd`, or `None`
+/// when it may. Auto-watch only covers projects: it refuses the home
+/// directory itself, any hidden directory under it (`~/.config`, `~/.hermes`,
+/// ... hold application state and caches that change constantly), and any
+/// directory that is not inside a git repository.
+pub fn auto_watch_refusal(cwd: &Path, home: Option<&Path>) -> Option<&'static str> {
+    if let Some(home) = home {
+        if cwd == home {
+            return Some("the home directory is not a project");
+        }
+        if let Ok(rel) = cwd.strip_prefix(home) {
+            let hidden = rel
+                .components()
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                .is_some_and(|name| name.starts_with('.'));
+            if hidden {
+                return Some("hidden directories under home are not projects");
+            }
+        }
+    }
+    if !cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+        return Some("not inside a git repository");
+    }
+    None
+}
+
 pub fn is_pid_running(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {

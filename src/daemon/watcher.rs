@@ -1,6 +1,6 @@
 use crate::config::settings::EmbedProvider;
 use crate::search::index::{index_directory, IndexOptions};
-use crate::search::is_indexable_extension;
+use crate::search::{is_in_noisy_dir, is_indexable_extension};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -81,7 +81,11 @@ pub fn watch_directory(
         let mut needs_reindex = false;
         for path in &ready {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if !is_indexable_extension(ext) || is_gitignored(path, watch_path) {
+            let rel = path.strip_prefix(watch_path).unwrap_or(path);
+            if !is_indexable_extension(ext)
+                || is_in_noisy_dir(rel)
+                || is_gitignored(path, watch_path)
+            {
                 statuses.push((path.clone(), Some("ignored".to_string())));
             } else {
                 needs_reindex = true;

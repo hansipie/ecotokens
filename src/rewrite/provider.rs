@@ -42,7 +42,7 @@ impl OllamaProvider {
 
 impl RewriteProvider for OllamaProvider {
     fn generate(&self, prompt: &str, timeout: Duration) -> Result<String, ProviderError> {
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::http::client_builder()
             .timeout(timeout)
             .build()
             .map_err(|e| ProviderError::RequestFailed(e.to_string()))?;

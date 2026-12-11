@@ -22,6 +22,7 @@ mod embed;
 mod filter;
 mod handoff;
 mod hook;
+mod http;
 mod install;
 mod install_wizard;
 mod jev;
@@ -4329,8 +4330,22 @@ fn start_auto_watch_process(bin: &std::path::Path, watch_path: &str) -> std::io:
 fn cmd_session_start() {
     let settings = config::Settings::load();
 
-    if settings.auto_watch {
-        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let refusal = if settings.auto_watch {
+        config::session_store::auto_watch_refusal(&cwd, dirs::home_dir().as_deref())
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        if settings.debug {
+            eprintln!(
+                "ecotokens auto-watch: not watching {} ({reason}).",
+                cwd.display()
+            );
+        }
+    }
+
+    if settings.auto_watch && refusal.is_none() {
         let cwd_str = cwd.to_string_lossy().to_string();
 
         let mut store = config::SessionStore::load();
@@ -4403,6 +4418,14 @@ fn cmd_session_end() {
     let cwd_str = cwd.to_string_lossy().to_string();
 
     let mut store = config::SessionStore::load();
+    // A session that auto-watch refused at start was never counted: do not
+    // decrement a watcher on a parent directory on its behalf. An entry for
+    // this exact directory, left by an older version, is still released.
+    if !store.0.contains_key(&cwd_str)
+        && config::session_store::auto_watch_refusal(&cwd, dirs::home_dir().as_deref()).is_some()
+    {
+        return;
+    }
     if let Some(_pid) = store.decrement_for_session(&cwd_str) {
         let _ = store.save();
         #[cfg(unix)]
@@ -4739,7 +4762,7 @@ fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
 
 fn cmd_update(check: bool) {
     let current = env!("CARGO_PKG_VERSION");
-    let client = match reqwest::blocking::Client::builder()
+    let client = match crate::http::client_builder()
         .user_agent(format!("ecotokens/{}", current))
         .build()
     {

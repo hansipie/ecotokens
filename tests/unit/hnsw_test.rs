@@ -82,4 +82,84 @@ mod tests {
             "results should be identical after roundtrip"
         );
     }
+
+    // ── hnsw_index.bin format ────────────────────────────────────────────────
+
+    use ecotokens::search::hnsw::{decode_vectors, encode_vectors};
+
+    /// Bytes bincode 1.3 wrote for ids ["a", "bc"] and vectors
+    /// [[1.0, -2.5], [0.5]], captured before the crate was removed. Indexes
+    /// written by earlier versions must stay readable.
+    const BINCODE_V1_BYTES: [u8; 63] = [
+        2, 0, 0, 0, 0, 0, 0, 0, // 2 ids
+        1, 0, 0, 0, 0, 0, 0, 0, 97, // "a"
+        2, 0, 0, 0, 0, 0, 0, 0, 98, 99, // "bc"
+        2, 0, 0, 0, 0, 0, 0, 0, // 2 vectors
+        2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 32, 192, // [1.0, -2.5]
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 63, // [0.5]
+    ];
+
+    fn sample() -> (Vec<String>, Vec<Vec<f32>>) {
+        (
+            vec!["a".to_string(), "bc".to_string()],
+            vec![vec![1.0, -2.5], vec![0.5]],
+        )
+    }
+
+    #[test]
+    fn hnsw_file_encodes_like_bincode_v1() {
+        let (ids, vecs) = sample();
+        assert_eq!(encode_vectors(&ids, &vecs), BINCODE_V1_BYTES);
+    }
+
+    #[test]
+    fn hnsw_file_decodes_bincode_v1_bytes() {
+        assert_eq!(decode_vectors(&BINCODE_V1_BYTES), Some(sample()));
+    }
+
+    #[test]
+    fn hnsw_file_roundtrips_empty_and_unicode() {
+        let ids = vec!["src/é.rs::f#fn".to_string(), String::new()];
+        let vecs = vec![vec![], vec![-0.0, f32::MIN, f32::MAX]];
+        let bytes = encode_vectors(&ids, &vecs);
+        assert_eq!(decode_vectors(&bytes), Some((ids, vecs)));
+        assert_eq!(
+            decode_vectors(&encode_vectors(&[], &[])),
+            Some((vec![], vec![]))
+        );
+    }
+
+    #[test]
+    fn hnsw_file_rejects_truncated_bytes() {
+        for len in 0..BINCODE_V1_BYTES.len() {
+            assert_eq!(decode_vectors(&BINCODE_V1_BYTES[..len]), None, "len {len}");
+        }
+    }
+
+    #[test]
+    fn hnsw_file_rejects_trailing_bytes() {
+        let mut bytes = BINCODE_V1_BYTES.to_vec();
+        bytes.push(0);
+        assert_eq!(decode_vectors(&bytes), None);
+    }
+
+    #[test]
+    fn hnsw_file_rejects_huge_counts_without_allocating() {
+        // Claims u64::MAX ids in a 16-byte file.
+        let mut bytes = u64::MAX.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[0; 8]);
+        assert_eq!(decode_vectors(&bytes), None);
+        // Claims a 2^40-component vector.
+        let mut bytes = encode_vectors(&[], &[]);
+        bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&(1u64 << 40).to_le_bytes());
+        assert_eq!(decode_vectors(&bytes), None);
+    }
+
+    #[test]
+    fn hnsw_file_rejects_invalid_utf8_ids() {
+        let mut bytes = BINCODE_V1_BYTES.to_vec();
+        bytes[16] = 0xFF; // the "a" byte
+        assert_eq!(decode_vectors(&bytes), None);
+    }
 }

@@ -30,6 +30,8 @@ ecotokens auto-watch disable   # disable (hooks remain installed but are no-ops)
 
 When enabled, `ecotokens watch --background` starts automatically when a session opens, and stops when it closes on agents that expose an end-of-session event. The setting is stored in `~/.config/ecotokens/config.json` (`auto_watch: true/false`).
 
+Auto-watch only covers projects: a session that runs in the home directory, in a hidden directory under it (`~/.config`, `~/.hermes`, …) or outside any git repository starts no watcher. Run `ecotokens watch --path <dir>` to watch such a directory on purpose. Whatever the directory, caches and dependency trees (`.git`, `node_modules`, `__pycache__`, `.venv`, `venv`, `.cache`, …) are never indexed.
+
 Support by agent:
 
 | Agent | Mechanism | Notes |
