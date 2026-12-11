@@ -194,6 +194,15 @@ pub fn watch_log_line(event: &WatchEvent) -> Option<String> {
     ))
 }
 
+/// A watcher lifecycle message (restart, failure) formatted like the event
+/// lines: UTC timestamp first, one line per message.
+pub fn watch_log_message(message: &str) -> String {
+    format!(
+        "[{}] {message}\n",
+        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S")
+    )
+}
+
 /// Appends `line` to the watch log at `path`, rotating the log first when it
 /// exceeds [`WATCH_LOG_MAX_BYTES`] so a long-running watcher cannot fill the disk.
 pub fn append_watch_log(path: &Path, line: &str) {
@@ -224,6 +233,22 @@ mod tests {
             timestamp: "2026-10-18 12:00:00".to_string(),
             status: status.to_string(),
         }
+    }
+
+    #[test]
+    fn lifecycle_messages_are_timestamped_lines() {
+        let line = watch_log_message("ecotokens watch: restarting");
+        assert!(
+            line.ends_with("] ecotokens watch: restarting\n"),
+            "{line:?}"
+        );
+        let ts = line
+            .strip_prefix('[')
+            .and_then(|l| l.split_once(']'))
+            .unwrap()
+            .0;
+        assert!(chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S").is_ok());
+        assert_eq!(line.matches('\n').count(), 1);
     }
 
     #[test]

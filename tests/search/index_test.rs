@@ -671,3 +671,70 @@ mod issue_174 {
         );
     }
 }
+
+// ── A commit interrupted midway must not leave the index stuck ───────────────
+
+/// Copy the flat files of an index directory.
+fn copy_index_dir(from: &std::path::Path, to: &std::path::Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+fn index_no_embeddings(src: &TempDir, idx: &std::path::Path) -> tantivy::Result<()> {
+    index_directory(IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.to_path_buf(),
+        progress: None,
+        embed_provider: ecotokens::config::settings::EmbedProvider::None,
+        log_tx: None,
+    })
+    .map(|_| ())
+}
+
+#[test]
+fn leftovers_of_an_interrupted_commit_do_not_block_the_next_run() {
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    make_fixture(&src);
+    index_no_embeddings(&src, idx.path()).unwrap();
+    fs::remove_file(src.path().join("lib.rs")).unwrap();
+
+    // Learn the opstamp the next commit will reach by running it on a copy.
+    let probe = TempDir::new().unwrap();
+    copy_index_dir(idx.path(), probe.path());
+    index_no_embeddings(&src, probe.path()).unwrap();
+    let meta = |dir: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap()
+    };
+    let next_opstamp = meta(probe.path())["opstamp"].as_u64().unwrap();
+    let suffix = format!(".{next_opstamp}.del");
+    assert!(
+        fs::read_dir(probe.path()).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(&suffix)),
+        "the probe commit must write a delete file, or the test proves nothing"
+    );
+
+    // Leave what a commit killed midway leaves: delete files at that opstamp,
+    // registered as managed but not referenced by the committed meta.
+    let managed_path = idx.path().join(".managed.json");
+    let mut managed: Vec<String> =
+        serde_json::from_str(&fs::read_to_string(&managed_path).unwrap()).unwrap();
+    for segment in meta(idx.path())["segments"].as_array().unwrap() {
+        let id = segment["segment_id"].as_str().unwrap().replace('-', "");
+        let name = format!("{id}.{next_opstamp}.del");
+        fs::write(idx.path().join(&name), b"").unwrap();
+        managed.push(name);
+    }
+    fs::write(&managed_path, serde_json::to_string(&managed).unwrap()).unwrap();
+
+    index_no_embeddings(&src, idx.path()).expect("commit blocked by the leftovers");
+    assert_eq!(meta(idx.path())["opstamp"].as_u64(), Some(next_opstamp));
+}

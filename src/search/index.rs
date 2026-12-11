@@ -314,6 +314,23 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         build_schema();
 
     let mut writer: IndexWriter = index.writer(200_000_000)?;
+    // A commit interrupted midway (process killed, crash) leaves files that
+    // the last committed meta does not reference, such as `<segment>.<opstamp>.del`.
+    // The next run, replaying the same operations, reaches the same opstamp and
+    // its commit fails with `FileAlreadyExists`; as the timestamps are then not
+    // saved, every later run does the same and the index stays stuck. Deleting
+    // those leftovers before writing breaks the loop. Best-effort, like the
+    // collection after the commit in `compact_index`; a failure is reported,
+    // as the commit below will then likely fail the same way.
+    match writer.garbage_collect_files().wait() {
+        Ok(gc) if !gc.failed_to_delete_files.is_empty() => eprintln!(
+            "ecotokens index: could not remove {} leftover index file(s): {:?}",
+            gc.failed_to_delete_files.len(),
+            gc.failed_to_delete_files
+        ),
+        Ok(_) => {}
+        Err(err) => eprintln!("ecotokens index: leftover cleanup failed: {err}"),
+    }
 
     // Paths the previous run indexed. Kept apart from `timestamps`, which a
     // model change empties to re-embed everything: deletions are still found
