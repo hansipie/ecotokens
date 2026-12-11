@@ -298,9 +298,10 @@ pub fn mask(text: &str) -> (String, bool) {
         redacted = true;
     }
 
-    // PEM private key block
+    // PEM private key block: any type words (digits allowed, none at all for
+    // PKCS#8), and the PGP `PRIVATE KEY BLOCK` armor.
     let re_pem = regex!(
-        r"(?s)-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----.*?-----END (?:[A-Z]+ )*PRIVATE KEY-----"
+        r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
     );
     if re_pem.is_match(&out) {
         out = re_pem.replace_all(&out, "[PRIVATE_KEY]").into_owned();

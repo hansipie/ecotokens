@@ -295,12 +295,18 @@ impl StderrMasker {
     }
 }
 
+/// PEM and PGP private key armor lines end in `PRIVATE KEY-----` or
+/// `PRIVATE KEY BLOCK-----`.
+fn is_private_key_label(line: &str) -> bool {
+    line.contains("PRIVATE KEY-----") || line.contains("PRIVATE KEY BLOCK-----")
+}
+
 fn is_key_begin(line: &str) -> bool {
-    line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----")
+    line.contains("-----BEGIN ") && is_private_key_label(line)
 }
 
 fn is_key_end(line: &str) -> bool {
-    line.contains("-----END ") && line.contains("PRIVATE KEY-----")
+    line.contains("-----END ") && is_private_key_label(line)
 }
 
 /// Whether the line ends where a secret value would start on the next line,
