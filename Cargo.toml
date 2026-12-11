@@ -88,6 +88,10 @@ name = "session_store_test"
 path = "tests/config/session_store_test.rs"
 
 [[test]]
+name = "self_exe_test"
+path = "tests/daemon/self_exe_test.rs"
+
+[[test]]
 name = "patterns_test"
 path = "tests/masking/patterns_test.rs"
 

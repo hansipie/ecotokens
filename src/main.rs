@@ -3502,7 +3502,9 @@ fn cmd_watch(
     if !background && !background_worker {
         let mut store = config::SessionStore::load();
         store.cleanup_dead();
+        let orphans = store.prune_dead_owners();
         let _ = store.save();
+        stop_orphan_watchers(&orphans);
     }
 
     // If --stop is requested, stop background watcher(s) and exit.
@@ -3836,24 +3838,73 @@ fn cmd_watch(
             .log_file_for(&watch_path_str)
             .map(std::path::PathBuf::from);
 
-        while let Ok(e) = event_rx.recv() {
-            let is_problem = e.status.starts_with("error") || e.status.contains("without vector");
+        let log_line = |line: &str| {
             if let Some(ref path) = log_file {
-                if debug || is_problem {
-                    if let Some(line) = daemon::watcher::watch_log_line(&e) {
-                        daemon::watcher::append_watch_log(path, &line);
+                daemon::watcher::append_watch_log(path, line);
+            }
+        };
+        let mut last_check = std::time::Instant::now();
+        let mut replacement: Option<PathBuf> = None;
+        loop {
+            match event_rx.recv_timeout(WATCH_HOUSEKEEPING_INTERVAL) {
+                Ok(e) => {
+                    let is_problem =
+                        e.status.starts_with("error") || e.status.contains("without vector");
+                    if debug || is_problem {
+                        if let Some(line) = daemon::watcher::watch_log_line(&e) {
+                            log_line(&line);
+                        }
                     }
                 }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if !is_background_mode || last_check.elapsed() < WATCH_HOUSEKEEPING_INTERVAL {
+                continue;
+            }
+            last_check = std::time::Instant::now();
+            // Stop once every agent that used this watcher has exited, even
+            // when none of them ran its session-end hook.
+            let mut store = config::SessionStore::load();
+            let orphans = store.prune_dead_owners();
+            let _ = store.save();
+            // Pruning may also empty other projects' entries: their watchers
+            // can no longer find themselves in the store, so stop them here.
+            stop_orphan_watchers(&orphans);
+            if orphans.iter().any(|(_, pid)| *pid == std::process::id()) {
+                // Pruning removed the entry and its log file: report on
+                // stderr (the systemd journal) rather than recreate the log.
+                eprintln!("ecotokens watch: no live session uses this watcher any more, stopping");
+                break;
+            }
+            if let Some(binary) = daemon::self_exe::replaced_binary() {
+                log_line(&format!(
+                    "ecotokens watch: binary replaced on disk, restarting on {}",
+                    binary.display()
+                ));
+                replacement = Some(binary);
+                break;
             }
         }
+
+        let _ = stop_tx.send(());
+        let _ = watcher_handle.join();
+
+        // Restart in place on the new binary: same PID, so the systemd unit
+        // and the session store entry stay valid. Only on failure do we fall
+        // through to the normal exit.
+        #[cfg(unix)]
+        if let Some(binary) = replacement {
+            let err = daemon::self_exe::reexec(&binary);
+            log_line(&format!("ecotokens watch: restart failed: {err}"));
+        }
+        #[cfg(not(unix))]
+        let _ = replacement;
 
         // Clean up state on exit.
         let mut store = config::SessionStore::load();
         store.clear_watcher(&watch_path_str);
         let _ = store.save();
-
-        let _ = stop_tx.send(());
-        let _ = watcher_handle.join();
 
         index_report
     };
@@ -4327,6 +4378,10 @@ fn start_auto_watch_process(bin: &std::path::Path, watch_path: &str) -> std::io:
     }
 }
 
+/// How often a background watcher checks that its sessions are alive and that
+/// its binary has not been replaced.
+const WATCH_HOUSEKEEPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn cmd_session_start() {
     let settings = config::Settings::load();
 
@@ -4348,10 +4403,18 @@ fn cmd_session_start() {
     if settings.auto_watch && refusal.is_none() {
         let cwd_str = cwd.to_string_lossy().to_string();
 
+        let input = read_session_hook_input();
+        let identity = config::session_store::SessionIdentity::new(
+            config::session_store::SessionOwner::detect(),
+            input.session_id.as_deref(),
+        );
+
         let mut store = config::SessionStore::load();
         store.cleanup_dead();
-        let decision = store.increment_for_session(&cwd_str);
+        let orphans = store.prune_dead_owners();
+        let decision = store.open_session(&cwd_str, identity.as_ref());
         let _ = store.save();
+        stop_orphan_watchers(&orphans);
 
         if decision.reused_existing_watcher {
             if settings.debug {
@@ -4390,6 +4453,57 @@ fn cmd_session_start() {
     }
 }
 
+/// What a session hook learns from the JSON its harness writes on stdin.
+#[derive(Default)]
+struct SessionHookInput {
+    session_id: Option<String>,
+    /// SessionEnd `reason` (Claude Code / Qwen Code): `clear`, `logout`, ...
+    reason: Option<String>,
+}
+
+/// Read the hook JSON from stdin without ever blocking the agent: a terminal
+/// is skipped, and a pipe that stays open (Hermes leaves stdin inherited) is
+/// abandoned after a short wait.
+fn read_session_hook_input() -> SessionHookInput {
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        return SessionHookInput::default();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut raw = String::new();
+        let _ = std::io::stdin().take(1 << 20).read_to_string(&mut raw);
+        let _ = tx.send(raw);
+    });
+    let Ok(raw) = rx.recv_timeout(std::time::Duration::from_millis(300)) else {
+        return SessionHookInput::default();
+    };
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    let field = |name: &str| {
+        json.get(name)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    SessionHookInput {
+        session_id: field("session_id"),
+        reason: field("reason"),
+    }
+}
+
+/// Stop watchers whose last session was dropped because its agent exited.
+fn stop_orphan_watchers(orphans: &[(String, u32)]) {
+    #[cfg(unix)]
+    for (_, pid) in orphans {
+        if *pid != std::process::id() && pid_is_ecotokens_watch(*pid) {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = orphans;
+}
+
 /// Best-effort check that `pid` still belongs to an ecotokens watch process
 /// before we signal it — otherwise a recycled PID could point at an unrelated
 /// process that we would wrongly kill.
@@ -4426,7 +4540,25 @@ fn cmd_session_end() {
     {
         return;
     }
-    if let Some(_pid) = store.decrement_for_session(&cwd_str) {
+    let input = read_session_hook_input();
+    let identity = config::session_store::SessionIdentity::new(
+        config::session_store::SessionOwner::detect(),
+        input.session_id.as_deref(),
+    );
+    let orphans = store.prune_dead_owners();
+    stop_orphan_watchers(&orphans);
+    // `/clear` ends a session and starts the next one in the same agent
+    // process: a process-bound session keeps its count across it, rather
+    // than stopping the watcher and reindexing from scratch a moment later.
+    if input.reason.as_deref() == Some("clear")
+        && identity
+            .as_ref()
+            .is_some_and(config::session_store::SessionIdentity::is_process_bound)
+    {
+        let _ = store.save();
+        return;
+    }
+    if let Some(_pid) = store.close_session(&cwd_str, identity.as_ref()) {
         let _ = store.save();
         #[cfg(unix)]
         if pid_is_ecotokens_watch(_pid) {
