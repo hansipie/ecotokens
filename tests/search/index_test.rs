@@ -685,56 +685,171 @@ fn copy_index_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 fn index_no_embeddings(src: &TempDir, idx: &std::path::Path) -> tantivy::Result<()> {
-    index_directory(IndexOptions {
+    index_directory(opts_for(src, idx)).map(|_| ())
+}
+
+#[test]
+fn leftovers_of_an_interrupted_commit_do_not_block_the_next_run() {
+    let (src, idx, next_opstamp) = index_stuck_on_leftovers(true);
+
+    index_no_embeddings(&src, idx.path()).expect("commit blocked by the leftovers");
+    assert_eq!(committed_opstamp(idx.path()), Some(next_opstamp));
+}
+
+fn index_meta(dir: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap()
+}
+
+fn committed_opstamp(dir: &std::path::Path) -> Option<u64> {
+    index_meta(dir)["opstamp"].as_u64()
+}
+
+/// Plants the delete files the next commit will write, as a commit killed
+/// midway leaves them, and returns the opstamp that commit will reach.
+/// `register` also lists them in `.managed.json`, as tantivy does before
+/// creating a file; without it they are what a power loss can leave.
+/// `None` when the next commit writes no delete file: see
+/// [`index_stuck_on_leftovers`].
+fn plant_next_delete_files(src: &TempDir, idx: &std::path::Path, register: bool) -> Option<u64> {
+    let probe = TempDir::new().unwrap();
+    copy_index_dir(idx, probe.path());
+    index_no_embeddings(src, probe.path()).unwrap();
+    let next_opstamp = committed_opstamp(probe.path()).unwrap();
+    let suffix = format!(".{next_opstamp}.del");
+    if !fs::read_dir(probe.path())
+        .unwrap()
+        .any(|e| e.unwrap().file_name().to_string_lossy().ends_with(&suffix))
+    {
+        return None;
+    }
+    let managed_path = idx.join(".managed.json");
+    let mut managed: Vec<String> =
+        serde_json::from_str(&fs::read_to_string(&managed_path).unwrap()).unwrap();
+    for segment in index_meta(idx)["segments"].as_array().unwrap() {
+        let id = segment["segment_id"].as_str().unwrap().replace('-', "");
+        let name = format!("{id}.{next_opstamp}.del");
+        fs::write(idx.join(&name), b"").unwrap();
+        managed.push(name);
+    }
+    if register {
+        fs::write(&managed_path, serde_json::to_string(&managed).unwrap()).unwrap();
+    }
+    Some(next_opstamp)
+}
+
+/// An index whose next run, after `lib.rs` is deleted, reaches an opstamp at
+/// which delete files were left behind; returns the source, the index and
+/// that opstamp.
+///
+/// Tantivy spreads documents over several indexing threads, so `lib.rs` may
+/// end up alone in its segment: deleting it then drops the whole segment and
+/// the commit writes no delete file, which would make the test prove nothing.
+/// That depends on thread timing, so the setup is retried on a fresh index.
+fn index_stuck_on_leftovers(register: bool) -> (TempDir, TempDir, u64) {
+    for _ in 0..20 {
+        let src = TempDir::new().unwrap();
+        let idx = TempDir::new().unwrap();
+        make_fixture(&src);
+        index_no_embeddings(&src, idx.path()).unwrap();
+        fs::remove_file(src.path().join("lib.rs")).unwrap();
+        if let Some(next_opstamp) = plant_next_delete_files(&src, idx.path(), register) {
+            return (src, idx, next_opstamp);
+        }
+    }
+    panic!("no run wrote a delete file: the test would prove nothing");
+}
+
+#[test]
+fn unmanaged_leftover_delete_files_do_not_block_the_next_run() {
+    let (src, idx, next_opstamp) = index_stuck_on_leftovers(false);
+
+    index_no_embeddings(&src, idx.path()).expect("commit blocked by unmanaged leftovers");
+    assert_eq!(committed_opstamp(idx.path()), Some(next_opstamp));
+}
+
+// ── Stopping a run early and running runs side by side ────────────────────────
+
+fn opts_for(src: &TempDir, idx: &std::path::Path) -> IndexOptions {
+    IndexOptions {
         reset: false,
         path: src.path().to_path_buf(),
         index_dir: idx.to_path_buf(),
         progress: None,
         embed_provider: ecotokens::config::settings::EmbedProvider::None,
         log_tx: None,
+    }
+}
+
+fn bm25_paths(idx: &std::path::Path, query: &str) -> Vec<String> {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::query::{search_index, SearchOptions};
+    search_index(SearchOptions {
+        query: query.to_string(),
+        top_k: 10,
+        index_dir: idx.to_path_buf(),
+        embed_provider: EmbedProvider::None,
     })
-    .map(|_| ())
+    .unwrap()
+    .into_iter()
+    .map(|h| h.file_path)
+    .collect()
 }
 
 #[test]
-fn leftovers_of_an_interrupted_commit_do_not_block_the_next_run() {
+fn an_interrupted_run_deletes_nothing_and_the_next_run_finishes_the_work() {
+    use ecotokens::search::index::index_directory_until;
+    use std::sync::atomic::AtomicBool;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    fs::write(src.path().join("a.txt"), "zanzibar alpha\n").unwrap();
+    fs::write(src.path().join("b.txt"), "zanzibar beta\n").unwrap();
+    index_directory(opts_for(&src, idx.path())).unwrap();
+
+    // Stopped before the first file: the walk sees nothing, which must not be
+    // read as "every file was deleted".
+    fs::write(src.path().join("c.txt"), "zanzibar gamma\n").unwrap();
+    let stats = index_directory_until(opts_for(&src, idx.path()), &AtomicBool::new(true)).unwrap();
+    assert_eq!(stats.file_count, 0);
+    assert_eq!(stats.total_file_count, 2, "{stats:?}");
+    let mut hits = bm25_paths(idx.path(), "zanzibar");
+    hits.sort();
+    assert_eq!(hits, ["a.txt", "b.txt"]);
+
+    index_directory(opts_for(&src, idx.path())).unwrap();
+    let mut hits = bm25_paths(idx.path(), "zanzibar");
+    hits.sort();
+    assert_eq!(hits, ["a.txt", "b.txt", "c.txt"]);
+}
+
+#[test]
+fn runs_on_the_same_index_wait_for_each_other() {
     let src = TempDir::new().unwrap();
     let idx = TempDir::new().unwrap();
     make_fixture(&src);
-    index_no_embeddings(&src, idx.path()).unwrap();
-    fs::remove_file(src.path().join("lib.rs")).unwrap();
-
-    // Learn the opstamp the next commit will reach by running it on a copy.
-    let probe = TempDir::new().unwrap();
-    copy_index_dir(idx.path(), probe.path());
-    index_no_embeddings(&src, probe.path()).unwrap();
-    let meta = |dir: &std::path::Path| -> serde_json::Value {
-        serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap()
-    };
-    let next_opstamp = meta(probe.path())["opstamp"].as_u64().unwrap();
-    let suffix = format!(".{next_opstamp}.del");
-    assert!(
-        fs::read_dir(probe.path()).unwrap().any(|e| e
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .ends_with(&suffix)),
-        "the probe commit must write a delete file, or the test proves nothing"
-    );
-
-    // Leave what a commit killed midway leaves: delete files at that opstamp,
-    // registered as managed but not referenced by the committed meta.
-    let managed_path = idx.path().join(".managed.json");
-    let mut managed: Vec<String> =
-        serde_json::from_str(&fs::read_to_string(&managed_path).unwrap()).unwrap();
-    for segment in meta(idx.path())["segments"].as_array().unwrap() {
-        let id = segment["segment_id"].as_str().unwrap().replace('-', "");
-        let name = format!("{id}.{next_opstamp}.del");
-        fs::write(idx.path().join(&name), b"").unwrap();
-        managed.push(name);
+    // Without the ecotokens lock, the second run fails on tantivy's writer lock.
+    let runs: Vec<_> = (0..4)
+        .map(|_| {
+            let opts = opts_for(&src, idx.path());
+            std::thread::spawn(move || index_directory(opts).map(|_| ()))
+        })
+        .collect();
+    for run in runs {
+        run.join().unwrap().expect("concurrent run failed");
     }
-    fs::write(&managed_path, serde_json::to_string(&managed).unwrap()).unwrap();
+    assert!(!bm25_paths(idx.path(), "greet").is_empty());
+}
 
-    index_no_embeddings(&src, idx.path()).expect("commit blocked by the leftovers");
-    assert_eq!(meta(idx.path())["opstamp"].as_u64(), Some(next_opstamp));
+#[test]
+fn the_index_lock_lives_beside_the_index_directory() {
+    use ecotokens::search::index::index_lock_path;
+    use std::path::Path;
+    assert_eq!(
+        index_lock_path(Path::new("/x/index/abc")),
+        Path::new("/x/index/abc.lock")
+    );
+    assert_eq!(
+        index_lock_path(Path::new("/x/index/abc/")),
+        Path::new("/x/index/abc.lock")
+    );
 }
