@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Untyped PKCS#8 private keys are masked**: the private key pattern needed a word such as `RSA` or `EC` before `PRIVATE KEY`, so a `-----BEGIN PRIVATE KEY-----` block was left in clear in filtered output, stderr and saved raw outputs. Any number of type words, including none, is now accepted (#162, thanks @jay23606).
+
 ## [0.34.0] - 2026-12-11
 
 ### Added
