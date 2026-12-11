@@ -132,3 +132,64 @@ fn test_watch_debounces_rapid_changes() {
         .expect("watcher panicked")
         .expect("watcher failed");
 }
+
+/// SIGTERM (`watch --stop`, session end, systemd) stops the watcher through its
+/// own loops instead of killing it, so it exits normally rather than by signal.
+#[cfg(unix)]
+#[test]
+fn watch_exits_normally_on_sigterm() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    let config_home = TempDir::new().unwrap();
+    std::fs::create_dir_all(config_home.path().join("ecotokens")).unwrap();
+    std::fs::write(
+        config_home.path().join("ecotokens/config.json"),
+        r#"{"embed_provider":{"type":"none"}}"#,
+    )
+    .unwrap();
+    std::fs::write(src.path().join("lib.rs"), "pub fn hello() {}\n").unwrap();
+
+    // Piped stdout: the non-interactive mode a background watcher runs in.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ecotokens"))
+        .args(["watch", "--path"])
+        .arg(src.path())
+        .arg("--index-dir")
+        .arg(idx.path())
+        .env("XDG_CONFIG_HOME", config_home.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // Wait for the initial indexing run to save its timestamps.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !idx.path().join("file_timestamps.json").exists() {
+        assert!(Instant::now() < deadline, "initial indexing never finished");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("watcher still running 10 s after SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.signal(), None, "watcher killed by the signal");
+    assert!(status.success(), "{status:?}");
+}

@@ -3672,6 +3672,13 @@ fn cmd_watch(
         }
     }
 
+    // SIGTERM (`watch --stop`, session end, systemd) and SIGINT stop the
+    // watcher through the loops below, so an indexing run in progress commits
+    // and saves its side files instead of being killed midway.
+    if let Err(e) = daemon::shutdown::install() {
+        eprintln!("ecotokens watch: could not install the signal handlers: {e}");
+    }
+
     // Phase A — Initial indexing
     let report = if is_interactive {
         if let Err(e) = enable_raw_mode() {
@@ -3759,6 +3766,9 @@ fn cmd_watch(
             };
 
             loop {
+                if daemon::shutdown::requested() {
+                    break;
+                }
                 while let Ok(e) = event_rx.try_recv() {
                     if e.status.starts_with("re-indexed") {
                         watch_stats.reindexed += 1;
@@ -3846,7 +3856,12 @@ fn cmd_watch(
         let mut last_check = std::time::Instant::now();
         let mut replacement: Option<PathBuf> = None;
         loop {
-            match event_rx.recv_timeout(WATCH_HOUSEKEEPING_INTERVAL) {
+            if daemon::shutdown::requested() {
+                eprintln!("ecotokens watch: stop signal received, stopping");
+                break;
+            }
+            // Short wait, so a stop signal is seen within a second.
+            match event_rx.recv_timeout(WATCH_SIGNAL_POLL_INTERVAL) {
                 Ok(e) => {
                     let is_problem =
                         e.status.starts_with("error") || e.status.contains("without vector");
@@ -4386,6 +4401,10 @@ fn start_auto_watch_process(bin: &std::path::Path, watch_path: &str) -> std::io:
 /// How often a background watcher checks that its sessions are alive and that
 /// its binary has not been replaced.
 const WATCH_HOUSEKEEPING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long a background watcher waits for an event before checking for a
+/// stop signal again.
+const WATCH_SIGNAL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn cmd_session_start() {
     let settings = config::Settings::load();
