@@ -184,6 +184,51 @@ fn save_semantic_manifest(dir: &Path, manifest: &SemanticManifest) {
     }
 }
 
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct EmbeddingRetryState {
+    model_id: String,
+    failures: u32,
+    retry_at: i64,
+}
+
+const EMBEDDING_RETRY_BASE_SECS: i64 = 60;
+const EMBEDDING_RETRY_MAX_SECS: i64 = 30 * 60;
+
+fn load_embedding_retry(dir: &Path) -> Option<EmbeddingRetryState> {
+    std::fs::read_to_string(dir.join("hnsw_retry.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn embedding_retry_due(dir: &Path, model_id: &str) -> bool {
+    load_embedding_retry(dir)
+        .filter(|state| state.model_id == model_id)
+        .map(|state| chrono::Utc::now().timestamp() >= state.retry_at)
+        .unwrap_or(true)
+}
+
+fn record_embedding_retry(dir: &Path, model_id: &str) {
+    let failures = load_embedding_retry(dir)
+        .filter(|state| state.model_id == model_id)
+        .map(|state| state.failures.saturating_add(1))
+        .unwrap_or(1);
+    let delay = EMBEDDING_RETRY_BASE_SECS
+        .saturating_mul(1_i64 << failures.saturating_sub(1).min(10))
+        .min(EMBEDDING_RETRY_MAX_SECS);
+    let state = EmbeddingRetryState {
+        model_id: model_id.to_string(),
+        failures,
+        retry_at: chrono::Utc::now().timestamp() + delay,
+    };
+    if let Ok(json) = serde_json::to_string(&state) {
+        let _ = crate::config::atomic_write(&dir.join("hnsw_retry.json"), json);
+    }
+}
+
+fn clear_embedding_retry(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join("hnsw_retry.json"));
+}
+
 fn file_mtime(path: &Path) -> u64 {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
@@ -253,15 +298,13 @@ const RETRY_FAILURE_LIMIT: u32 = 3;
 pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     // If the embedding model changed, invalidate the existing HNSW index by
     // treating it as a full reset for the embeddings (but keep BM25 incremental).
-    let current_model_id = match &opts.embed_provider {
-        crate::config::settings::EmbedProvider::Candle { model } => model.clone(),
-        crate::config::settings::EmbedProvider::Ollama { model, .. } => model.clone(),
-        crate::config::settings::EmbedProvider::None
-        | crate::config::settings::EmbedProvider::Legacy => String::new(),
-    };
-    let model_changed = HnswMeta::load(&opts.index_dir)
-        .map(|m| m.model_id != current_model_id && !current_model_id.is_empty())
-        .unwrap_or(false);
+    let current_model_id = super::embed::configured_model_id(&opts.embed_provider);
+    let model_mismatch = current_model_id
+        .zip(HnswMeta::load(&opts.index_dir).map(|meta| meta.model_id))
+        .is_some_and(|(current, stored)| current != stored);
+    let model_changed = model_mismatch
+        && current_model_id.is_some_and(|model| embedding_retry_due(&opts.index_dir, model));
+    let embedding_attempt_enabled = !model_mismatch || model_changed;
     macro_rules! log {
         ($($arg:tt)*) => {{
             let msg = format!($($arg)*);
@@ -374,7 +417,7 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     // Seed with existing embeddings so unchanged chunks keep their vectors.
     // Prefer hnsw_index.bin (current format); fall back to legacy embeddings.json.
     // Vectors from a different model must not be reused for the new model.
-    let mut embeddings: HashMap<String, Vec<f32>> = if opts.reset || model_changed {
+    let mut embeddings: HashMap<String, Vec<f32>> = if opts.reset || model_mismatch {
         HashMap::new()
     } else {
         HnswIndex::load(&opts.index_dir)
@@ -427,7 +470,9 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
         // Skip unchanged files (incremental mode)
         let mtime = file_mtime(path);
         if !opts.reset && timestamps.get(&rel_path) == Some(&mtime) {
-            let retrying = embeds && retry_failures < RETRY_FAILURE_LIMIT;
+            let retrying = embedding_attempt_enabled
+                && embeds
+                && retry_failures < RETRY_FAILURE_LIMIT;
             if let Some(entry) = semantic_manifest.files.get(&rel_path) {
                 // An unchanged file is skipped unless some of its chunks have
                 // no vector: an earlier run failed to embed them (#174).
@@ -502,10 +547,12 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
 
             // Embedding (best-effort; skips if provider unavailable)
             if !embeddings.contains_key(&chunk.id) {
-                if let Some(vec) = embed_text(&chunk.content, &opts.embed_provider) {
-                    embeddings.insert(chunk.id.clone(), vec);
-                } else if embeds {
-                    embed_failed_count += 1;
+                if embedding_attempt_enabled {
+                    if let Some(vec) = embed_text(&chunk.content, &opts.embed_provider) {
+                        embeddings.insert(chunk.id.clone(), vec);
+                    } else if embeds {
+                        embed_failed_count += 1;
+                    }
                 }
             }
         }
@@ -551,7 +598,16 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
     embeddings.retain(|id, _| seen_chunk_ids.contains(id));
 
     // Build HNSW index when embeddings are available.
-    let (final_vector_count, final_embed_model) = if !embeddings.is_empty() {
+    let (final_vector_count, final_embed_model) = if model_mismatch
+        && !opts.reset
+        && embed_failed_count > 0
+    {
+        // Keep the previous model's index and metadata until a complete rebuild succeeds.
+        if let Some(model_id) = current_model_id {
+            record_embedding_retry(&opts.index_dir, model_id);
+        }
+        (0, None)
+    } else if !embeddings.is_empty() {
         let hnsw_data: Vec<(String, Vec<f32>)> = embeddings.into_iter().collect();
         let vector_count = hnsw_data.len();
         let hnsw = HnswIndex::build(&hnsw_data);
@@ -563,12 +619,7 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
                 log!("ecotokens: warning: could not save HNSW index: {e}");
             }
         }
-        let model_id = match &opts.embed_provider {
-            crate::config::settings::EmbedProvider::Candle { model } => model.clone(),
-            crate::config::settings::EmbedProvider::Ollama { model, .. } => model.clone(),
-            crate::config::settings::EmbedProvider::None
-            | crate::config::settings::EmbedProvider::Legacy => String::new(),
-        };
+        let model_id = current_model_id.unwrap_or_default().to_string();
         let dim = hnsw_data.iter().map(|(_, v)| v.len()).next().unwrap_or(0);
         let meta = HnswMeta {
             model_id: model_id.clone(),
@@ -577,16 +628,17 @@ pub fn index_directory(opts: IndexOptions) -> tantivy::Result<IndexStats> {
             indexed_at: chrono::Utc::now().to_rfc3339(),
         };
         let _ = meta.save(&opts.index_dir);
+        clear_embedding_retry(&opts.index_dir);
         (vector_count as u32, Some(model_id))
-    } else if embeds && embed_failed_count > 0 {
-        // The provider failed for every chunk it was asked about: keep the
-        // previous index on disk rather than wiping it. It is retried on the
-        // next run (the stored model id still differs, or vectors are missing).
+    } else if model_mismatch && !opts.reset && !model_changed {
+        // A retry is in backoff. Keep the old index without re-embedding the
+        // repository on every watcher cycle; search guards against model mismatch.
         (0, None)
     } else {
         let _ = std::fs::remove_file(opts.index_dir.join("hnsw_index.bin"));
         let _ = std::fs::remove_file(opts.index_dir.join("hnsw_meta.json"));
         let _ = std::fs::remove_file(opts.index_dir.join("embeddings.json"));
+        clear_embedding_retry(&opts.index_dir);
         (0, None)
     };
 
