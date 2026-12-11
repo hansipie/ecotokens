@@ -455,9 +455,7 @@ fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
         .expect("HNSW index was wiped although the new provider produced no vectors")
         .to_embeddings();
     assert_eq!(
-        kept_embeddings
-            .get("main.rs::main#fn")
-            .map(Vec::as_slice),
+        kept_embeddings.get("main.rs::main#fn").map(Vec::as_slice),
         Some(&[1.0, 0.0][..]),
         "the previous model's vectors should remain untouched"
     );
@@ -493,7 +491,10 @@ fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
     assert_eq!(recovered.embed_failed_count, 0);
     assert!(recovered.vector_count > 0);
     assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "new-model");
-    assert!(!retry.exists(), "successful rebuild should clear retry state");
+    assert!(
+        !retry.exists(),
+        "successful rebuild should clear retry state"
+    );
 }
 
 #[test]
@@ -503,7 +504,11 @@ fn same_model_outage_does_not_retain_the_old_index_after_file_changes() {
 
     let src = TempDir::new().unwrap();
     let idx = TempDir::new().unwrap();
-    fs::write(src.path().join("main.rs"), "fn main() { println!(\"old\"); }\n").unwrap();
+    fs::write(
+        src.path().join("main.rs"),
+        "fn main() { println!(\"old\"); }\n",
+    )
+    .unwrap();
     index_directory(IndexOptions {
         reset: false,
         path: src.path().to_path_buf(),
@@ -526,7 +531,11 @@ fn same_model_outage_does_not_retain_the_old_index_after_file_changes() {
     .unwrap();
 
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    fs::write(src.path().join("main.rs"), "fn main() { println!(\"new\"); }\n").unwrap();
+    fs::write(
+        src.path().join("main.rs"),
+        "fn main() { println!(\"new\"); }\n",
+    )
+    .unwrap();
     let stats = index_directory(IndexOptions {
         reset: false,
         path: src.path().to_path_buf(),

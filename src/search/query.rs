@@ -122,9 +122,7 @@ pub fn search_index(opts: SearchOptions) -> tantivy::Result<Vec<SearchResult>> {
         };
 
     // Legacy embeddings.json support (pre-HNSW chunks)
-    let stored_embeddings = if !model_mismatch
-        && query_embedding.is_some()
-        && hnsw_index.is_none()
+    let stored_embeddings = if !model_mismatch && query_embedding.is_some() && hnsw_index.is_none()
     {
         load_embeddings(&opts.index_dir)
     } else {

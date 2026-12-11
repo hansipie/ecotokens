@@ -567,9 +567,8 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
         // Skip unchanged files (incremental mode)
         let mtime = file_mtime(path);
         if !opts.reset && timestamps.get(&rel_path) == Some(&mtime) {
-            let retrying = embedding_attempt_enabled
-                && embeds
-                && retry_failures < RETRY_FAILURE_LIMIT;
+            let retrying =
+                embedding_attempt_enabled && embeds && retry_failures < RETRY_FAILURE_LIMIT;
             if let Some(entry) = semantic_manifest.files.get(&rel_path) {
                 // An unchanged file is skipped unless some of its chunks have
                 // no vector: an earlier run failed to embed them (#174).
@@ -642,13 +641,11 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
             }
 
             // Embedding (best-effort; skips if provider unavailable)
-            if !embeddings.contains_key(&chunk.id) {
-                if embedding_attempt_enabled {
-                    if let Some(vec) = embed_text(&chunk.content, &opts.embed_provider) {
-                        embeddings.insert(chunk.id.clone(), vec);
-                    } else if embeds {
-                        embed_failed_count += 1;
-                    }
+            if !embeddings.contains_key(&chunk.id) && embedding_attempt_enabled {
+                if let Some(vec) = embed_text(&chunk.content, &opts.embed_provider) {
+                    embeddings.insert(chunk.id.clone(), vec);
+                } else if embeds {
+                    embed_failed_count += 1;
                 }
             }
         }
@@ -725,49 +722,47 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
     }
 
     // Build HNSW index when embeddings are available.
-    let (final_vector_count, final_embed_model) = if model_mismatch
-        && !opts.reset
-        && embed_failed_count > 0
-    {
-        // Keep the previous model's index and metadata until a complete rebuild succeeds.
-        if let Some(model_id) = current_model_id {
-            record_embedding_retry(&opts.index_dir, model_id);
-        }
-        (0, None)
-    } else if !embeddings.is_empty() {
-        let hnsw_data: Vec<(String, Vec<f32>)> = embeddings.into_iter().collect();
-        let vector_count = hnsw_data.len();
-        let hnsw = HnswIndex::build(&hnsw_data);
-        match hnsw.save(&opts.index_dir) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(opts.index_dir.join("embeddings.json"));
+    let (final_vector_count, final_embed_model) =
+        if model_mismatch && !opts.reset && embed_failed_count > 0 && embeddings.is_empty() {
+            // Keep the previous model's index and metadata if it produced no vectors.
+            if let Some(model_id) = current_model_id {
+                record_embedding_retry(&opts.index_dir, model_id);
             }
-            Err(e) => {
-                log!("ecotokens: warning: could not save HNSW index: {e}");
+            (0, None)
+        } else if !embeddings.is_empty() {
+            let hnsw_data: Vec<(String, Vec<f32>)> = embeddings.into_iter().collect();
+            let vector_count = hnsw_data.len();
+            let hnsw = HnswIndex::build(&hnsw_data);
+            match hnsw.save(&opts.index_dir) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(opts.index_dir.join("embeddings.json"));
+                }
+                Err(e) => {
+                    log!("ecotokens: warning: could not save HNSW index: {e}");
+                }
             }
-        }
-        let model_id = current_model_id.unwrap_or_default().to_string();
-        let dim = hnsw_data.iter().map(|(_, v)| v.len()).next().unwrap_or(0);
-        let meta = HnswMeta {
-            model_id: model_id.clone(),
-            dimension: dim,
-            vector_count,
-            indexed_at: chrono::Utc::now().to_rfc3339(),
+            let model_id = current_model_id.unwrap_or_default().to_string();
+            let dim = hnsw_data.iter().map(|(_, v)| v.len()).next().unwrap_or(0);
+            let meta = HnswMeta {
+                model_id: model_id.clone(),
+                dimension: dim,
+                vector_count,
+                indexed_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let _ = meta.save(&opts.index_dir);
+            clear_embedding_retry(&opts.index_dir);
+            (vector_count as u32, Some(model_id))
+        } else if model_mismatch && !opts.reset && !model_changed {
+            // A retry is in backoff. Keep the old index without re-embedding the
+            // repository on every watcher cycle; search guards against model mismatch.
+            (0, None)
+        } else {
+            let _ = std::fs::remove_file(opts.index_dir.join("hnsw_index.bin"));
+            let _ = std::fs::remove_file(opts.index_dir.join("hnsw_meta.json"));
+            let _ = std::fs::remove_file(opts.index_dir.join("embeddings.json"));
+            clear_embedding_retry(&opts.index_dir);
+            (0, None)
         };
-        let _ = meta.save(&opts.index_dir);
-        clear_embedding_retry(&opts.index_dir);
-        (vector_count as u32, Some(model_id))
-    } else if model_mismatch && !opts.reset && !model_changed {
-        // A retry is in backoff. Keep the old index without re-embedding the
-        // repository on every watcher cycle; search guards against model mismatch.
-        (0, None)
-    } else {
-        let _ = std::fs::remove_file(opts.index_dir.join("hnsw_index.bin"));
-        let _ = std::fs::remove_file(opts.index_dir.join("hnsw_meta.json"));
-        let _ = std::fs::remove_file(opts.index_dir.join("embeddings.json"));
-        clear_embedding_retry(&opts.index_dir);
-        (0, None)
-    };
 
     Ok(IndexStats {
         file_count,
