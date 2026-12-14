@@ -36,7 +36,7 @@ pub fn project_root_for_cwd(dir: &Path) -> Option<String> {
 
 #[cfg_attr(test, allow(dead_code))]
 fn compute_project_root(dir: &Path) -> Option<String> {
-    let git_root = std::process::Command::new("git")
+    let git_root = crate::git_env::git()
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(dir)
         .output()

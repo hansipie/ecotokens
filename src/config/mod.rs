@@ -24,7 +24,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub fn git_root() -> Option<PathBuf> {
-    std::process::Command::new("git")
+    crate::git_env::git()
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()

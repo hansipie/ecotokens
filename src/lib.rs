@@ -6,6 +6,7 @@ pub mod doctor;
 pub mod duplicates;
 pub mod embed;
 pub mod filter;
+pub mod git_env;
 pub mod handoff;
 pub mod hook;
 pub mod http;
