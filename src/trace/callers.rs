@@ -58,13 +58,7 @@ pub fn find_callers(symbol_name: &str, index_dir: &Path) -> Result<Vec<CallEdge>
             .unwrap_or("");
 
         // Check if this symbol's name matches the target (skip self)
-        let sym_name = sid
-            .split("::")
-            .last()
-            .unwrap_or(sid)
-            .split('#')
-            .next()
-            .unwrap_or("");
+        let sym_name = super::symbol_name_from_id(sid);
         if sym_name == symbol_name {
             continue;
         }
