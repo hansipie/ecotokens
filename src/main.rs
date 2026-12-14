@@ -20,6 +20,7 @@ mod doctor;
 mod duplicates;
 mod embed;
 mod filter;
+mod git_env;
 mod handoff;
 mod hook;
 mod http;

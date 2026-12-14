@@ -220,6 +220,45 @@ fn temp_non_git_cwd_has_no_project_root() {
     assert_eq!(project_root_for_cwd(dir.path()), None);
 }
 
+/// Set in the child process of `project_root_ignores_inherited_git_dir`.
+const INHERITED_GIT_DIR_CHILD: &str = "ECOTOKENS_TEST_INHERITED_GIT_DIR_CHILD";
+
+/// Git exports `GIT_DIR` to hooks and `rebase --exec` run in a linked
+/// worktree. Inherited, it made `git rev-parse --show-toplevel` report any
+/// directory as a work-tree top, so a temporary directory became a project.
+/// The test process cannot safely change its own environment, so it reruns
+/// itself with `GIT_DIR` set.
+#[test]
+fn project_root_ignores_inherited_git_dir() {
+    if std::env::var_os(INHERITED_GIT_DIR_CHILD).is_some() {
+        assert!(std::env::var_os("GIT_DIR").is_some());
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(project_root_for_cwd(dir.path()), None);
+        return;
+    }
+
+    let repo = tempfile::tempdir().unwrap();
+    let init = git_env::without_repo_env(&mut Command::new("git"))
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .output()
+        .expect("git init should run");
+    assert!(init.status.success(), "git init should succeed");
+
+    let child = git_env::without_repo_env(&mut Command::new(std::env::current_exe().unwrap()))
+        .args(["--exact", "project_root_ignores_inherited_git_dir"])
+        .env(INHERITED_GIT_DIR_CHILD, "1")
+        .env("GIT_DIR", repo.path().join(".git"))
+        .output()
+        .expect("test binary should rerun");
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "child run failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 #[test]
 fn temp_git_repo_keeps_project_root() {
     let dir = tempfile::tempdir().unwrap();
