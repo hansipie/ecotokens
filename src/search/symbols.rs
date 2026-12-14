@@ -6,7 +6,7 @@ use tantivy::schema::IndexRecordOption;
 use tantivy::schema::Value;
 use tantivy::{doc, IndexWriter, TantivyDocument};
 use tantivy::{Index, ReloadPolicy, Term};
-use tree_sitter::{Language, Parser};
+use tree_sitter::{Language, Node, Parser};
 
 use super::index::build_schema;
 
@@ -15,7 +15,8 @@ pub struct Symbol {
     /// Stable ID: "{rel_file_path}::{name}#{kind}"
     pub id: String,
     pub name: String,
-    /// "fn" | "struct" | "impl" | "enum" | "trait" | "signal" | "h1" | "h2" | "h3" | "table" | "key"
+    /// "fn" | "struct" | "impl" | "enum" | "trait" | "interface" | "type" | "signal" | "rule" | "media"
+    /// | "keyframes" | "element" | "h1" | "h2" | "h3" | "table" | "key"
     pub kind: String,
     pub file_path: String,
     pub line_start: u64,
@@ -56,6 +57,11 @@ fn language_for_ext(ext: &str) -> Option<Language> {
         "c" | "h" => Some(tree_sitter_c::LANGUAGE.into()),
         "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some(tree_sitter_cpp::LANGUAGE.into()),
         "gd" => Some(tree_sitter_gdscript::LANGUAGE.into()),
+        "go" => Some(tree_sitter_go::LANGUAGE.into()),
+        "java" => Some(tree_sitter_java::LANGUAGE.into()),
+        "sh" | "bash" => Some(tree_sitter_bash::LANGUAGE.into()),
+        "html" => Some(tree_sitter_html::LANGUAGE.into()),
+        "css" => Some(tree_sitter_css::LANGUAGE.into()),
         _ => None,
     }
 }
@@ -84,6 +90,36 @@ fn is_declaration_node(node_kind: &str) -> Option<&'static str> {
     }
 }
 
+/// Top-level declaration kinds for `ext`. Go, Java, shell and CSS have their
+/// own table, so their node kinds never change what the other languages
+/// extract; every other language uses [`is_declaration_node`]. Go types are
+/// handled apart, one symbol per `type_spec`.
+fn declaration_kind(ext: &str, node_kind: &str) -> Option<&'static str> {
+    match ext {
+        "go" => match node_kind {
+            "function_declaration" | "method_declaration" => Some("fn"),
+            _ => None,
+        },
+        "java" => match node_kind {
+            "class_declaration" | "record_declaration" => Some("struct"),
+            "interface_declaration" | "annotation_type_declaration" => Some("interface"),
+            "enum_declaration" => Some("enum"),
+            _ => None,
+        },
+        "sh" | "bash" => match node_kind {
+            "function_definition" => Some("fn"),
+            _ => None,
+        },
+        "css" => match node_kind {
+            "rule_set" => Some("rule"),
+            "media_statement" => Some("media"),
+            "keyframes_statement" => Some("keyframes"),
+            _ => None,
+        },
+        _ => is_declaration_node(node_kind),
+    }
+}
+
 /// Extract the declaration name from a node (first `identifier` child, or
 /// `name` child for GDScript).
 /// For C/C++ functions, the name is nested inside `function_declarator` or
@@ -101,6 +137,116 @@ fn extract_name<'a>(node: tree_sitter::Node<'a>, source: &'a str) -> Option<&'a 
         }
     }
     None
+}
+
+/// The text of the node's `name` field (Go, Java, shell declarations).
+fn field_name(node: Node<'_>, source: &str) -> Option<String> {
+    let name = node.child_by_field_name("name")?;
+    let text = name.utf8_text(source.as_bytes()).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// The prelude of a CSS statement, before its block, on one line: the
+/// selectors of a rule (`.btn, a::before`), or the at-rule and its query
+/// (`@media screen and (max-width: 600px)`, `@keyframes spin`).
+fn css_header(node: Node<'_>, source: &str) -> Option<String> {
+    let text = node.utf8_text(source.as_bytes()).ok()?;
+    let head = text.split('{').next().unwrap_or("");
+    let header = head.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!header.is_empty()).then_some(header)
+}
+
+/// The value of an HTML element's `id` attribute, if it has a non-empty one.
+fn html_id(element: Node<'_>, source: &str) -> Option<String> {
+    let mut cursor = element.walk();
+    let tag = element
+        .children(&mut cursor)
+        .find(|c| matches!(c.kind(), "start_tag" | "self_closing_tag"))?;
+    let mut tag_cursor = tag.walk();
+    for attr in tag.children(&mut tag_cursor) {
+        if attr.kind() != "attribute" {
+            continue;
+        }
+        let mut attr_cursor = attr.walk();
+        let parts: Vec<Node<'_>> = attr.children(&mut attr_cursor).collect();
+        let is_id = parts.iter().any(|p| {
+            p.kind() == "attribute_name"
+                && p.utf8_text(source.as_bytes())
+                    .is_ok_and(|n| n.eq_ignore_ascii_case("id"))
+        });
+        if !is_id {
+            continue;
+        }
+        let value = parts.iter().find_map(|p| match p.kind() {
+            "attribute_value" => Some(*p),
+            "quoted_attribute_value" => p.named_child(0),
+            _ => None,
+        })?;
+        let text = value.utf8_text(source.as_bytes()).ok()?.trim();
+        return (!text.is_empty()).then(|| text.to_string());
+    }
+    None
+}
+
+/// One symbol per HTML element that has an `id`, at any depth. Walks with an
+/// explicit stack, so a deeply nested page cannot overflow the call stack.
+fn html_symbols(root: Node<'_>, rel: &str, source: &str) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "element" | "script_element" | "style_element") {
+            if let Some(id) = html_id(node, source) {
+                symbols.push(symbol_at(rel, &id, "element", node, source));
+            }
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
+        // Reversed, so elements come out in document order.
+        stack.extend(children.into_iter().rev());
+    }
+    symbols
+}
+
+/// The methods and constructors declared in the body of a Java type (an
+/// enum's sit after its constants, in `enum_body_declarations`).
+fn java_member_symbols(decl: Node<'_>, rel: &str, source: &str, symbols: &mut Vec<Symbol>) {
+    let Some(body) = decl.child_by_field_name("body") else {
+        return;
+    };
+    let mut cursor = body.walk();
+    let mut members: Vec<Node<'_>> = Vec::new();
+    for child in body.named_children(&mut cursor) {
+        if child.kind() == "enum_body_declarations" {
+            let mut inner = child.walk();
+            members.extend(child.named_children(&mut inner));
+        } else {
+            members.push(child);
+        }
+    }
+    for member in members {
+        if matches!(
+            member.kind(),
+            "method_declaration" | "constructor_declaration"
+        ) {
+            if let Some(name) = field_name(member, source) {
+                symbols.push(symbol_at(rel, &name, "fn", member, source));
+            }
+        }
+    }
+}
+
+/// A symbol covering `node`, with ID `"{rel}::{name}#{kind}"`.
+fn symbol_at(rel: &str, name: &str, kind: &str, node: Node<'_>, source: &str) -> Symbol {
+    let end_byte = node.end_byte().min(source.len());
+    Symbol {
+        id: format!("{rel}::{name}#{kind}"),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        file_path: rel.to_string(),
+        line_start: node.start_position().row as u64,
+        line_end: node.end_position().row as u64,
+        source: source[node.start_byte()..end_byte].to_string(),
+    }
 }
 
 /// Parse symbols from a source file using tree-sitter AST.
@@ -122,28 +268,45 @@ pub fn parse_symbols(path: &Path) -> Result<Vec<Symbol>, SymbolError> {
     let tree = parser.parse(&content, None).ok_or(SymbolError::Parse)?;
 
     let rel = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let mut symbols = Vec::new();
     let root = tree.root_node();
-    let mut cursor = root.walk();
+    if ext == "html" {
+        return Ok(html_symbols(root, rel, &content));
+    }
 
+    let mut symbols = Vec::new();
+    let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
-        if let Some(kind) = is_declaration_node(child.kind()) {
-            if let Some(name) = extract_name(child, &content) {
-                let line_start = child.start_position().row as u64;
-                let line_end = child.end_position().row as u64;
-                let end_byte = child.end_byte().min(content.len());
-                let source_snippet = content[child.start_byte()..end_byte].to_string();
-                let id = format!("{rel}::{name}#{kind}");
-                symbols.push(Symbol {
-                    id,
-                    name: name.to_string(),
-                    kind: kind.to_string(),
-                    file_path: rel.to_string(),
-                    line_start,
-                    line_end,
-                    source: source_snippet,
-                });
+        if ext == "go" && child.kind() == "type_declaration" {
+            let mut spec_cursor = child.walk();
+            let specs: Vec<Node<'_>> = child
+                .named_children(&mut spec_cursor)
+                .filter(|n| n.kind() == "type_spec")
+                .collect();
+            // `type S struct{}` keeps its keyword; a grouped `type ( … )`
+            // yields one symbol per type.
+            let single = specs.len() == 1;
+            for spec in specs {
+                if let Some(name) = field_name(spec, &content) {
+                    let node = if single { child } else { spec };
+                    symbols.push(symbol_at(rel, &name, "type", node, &content));
+                }
             }
+            continue;
+        }
+        let Some(kind) = declaration_kind(ext, child.kind()) else {
+            continue;
+        };
+        let name = match ext {
+            "go" | "java" | "sh" | "bash" => field_name(child, &content),
+            "css" => css_header(child, &content),
+            _ => extract_name(child, &content).map(str::to_string),
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        symbols.push(symbol_at(rel, &name, kind, child, &content));
+        if ext == "java" {
+            java_member_symbols(child, rel, &content, &mut symbols);
         }
     }
 
