@@ -161,3 +161,134 @@ fn parse_gdscript_extracts_declarations() {
     assert_eq!(ready.id, "player.gd::_ready#fn");
     assert_eq!(ready.line_start, 10);
 }
+
+/// The `(name, kind)` pairs parsed from `content` saved as `file`.
+fn parse_pairs(file: &str, content: &str) -> Vec<(String, String)> {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(file);
+    fs::write(&path, content).unwrap();
+    parse_symbols(&path)
+        .unwrap()
+        .iter()
+        .map(|s| (s.name.clone(), s.kind.clone()))
+        .collect()
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(n, k)| (n.to_string(), k.to_string()))
+        .collect()
+}
+
+#[test]
+fn parse_go_extracts_functions_methods_and_types() {
+    let found = parse_pairs(
+        "main.go",
+        "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(run()) }\n\n\
+         func (s *Server) Run() error { return nil }\n\ntype Server struct{}\n\n\
+         type (\n\tID int\n\tName string\n)\n\nvar x = 1\n",
+    );
+    assert_eq!(
+        found,
+        pairs(&[
+            ("main", "fn"),
+            ("Run", "fn"),
+            ("Server", "type"),
+            ("ID", "type"),
+            ("Name", "type"),
+        ])
+    );
+}
+
+#[test]
+fn parse_go_single_type_keeps_its_keyword() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("t.go");
+    fs::write(&path, "package t\n\ntype Server struct{}\n").unwrap();
+    let symbols = parse_symbols(&path).unwrap();
+    assert_eq!(symbols[0].id, "t.go::Server#type");
+    assert_eq!(symbols[0].source, "type Server struct{}");
+    assert_eq!(symbols[0].line_start, 2);
+}
+
+#[test]
+fn parse_java_extracts_types_and_their_members() {
+    let found = parse_pairs(
+        "App.java",
+        "package a;\n\nimport b.C;\n\npublic class App {\n    App() {}\n    void run() {}\n    \
+         class Inner { void hidden() {} }\n}\n\ninterface Service { void call(); }\n\n\
+         enum Mode { ON, OFF; boolean active() { return true; } }\n\nrecord Point(int x) {}\n",
+    );
+    assert_eq!(
+        found,
+        pairs(&[
+            ("App", "struct"),
+            ("App", "fn"),
+            ("run", "fn"),
+            ("Service", "interface"),
+            ("call", "fn"),
+            ("Mode", "enum"),
+            ("active", "fn"),
+            ("Point", "struct"),
+        ])
+    );
+}
+
+#[test]
+fn parse_shell_extracts_both_function_syntaxes() {
+    let found = parse_pairs(
+        "build.sh",
+        "#!/bin/sh\nbuild() { echo hi; }\nfunction deploy { echo x; }\necho top\n",
+    );
+    assert_eq!(found, pairs(&[("build", "fn"), ("deploy", "fn")]));
+}
+
+#[test]
+fn parse_bash_extension_is_parsed_like_sh() {
+    assert!(ecotokens::search::is_code_extension("bash"));
+    assert!(ecotokens::search::is_searched_by_lines("bash"));
+    let found = parse_pairs(
+        "setup.bash",
+        "#!/usr/bin/env bash\ninstall() { echo i; }\nfunction clean { echo c; }\ninstall\n",
+    );
+    assert_eq!(found, pairs(&[("install", "fn"), ("clean", "fn")]));
+}
+
+#[test]
+fn parse_css_extracts_rules_media_and_keyframes() {
+    let found = parse_pairs(
+        "site.css",
+        "@import 'a.css';\n.btn,\n  a::before { color: red; }\n#main > p { margin: 0 }\n\
+         @media screen and (max-width: 600px) { .a { x: y } }\n@keyframes spin { from { a: b } }\n",
+    );
+    assert_eq!(
+        found,
+        pairs(&[
+            (".btn, a::before", "rule"),
+            ("#main > p", "rule"),
+            ("@media screen and (max-width: 600px)", "media"),
+            ("@keyframes spin", "keyframes"),
+        ])
+    );
+}
+
+#[test]
+fn parse_html_extracts_elements_with_an_id_at_any_depth() {
+    let found = parse_pairs(
+        "index.html",
+        "<!DOCTYPE html>\n<html><body>\n<div id=\"main\"><p ID='intro'>Hi</p><p>no id</p></div>\n\
+         <span id=bare>t</span><img id=\"logo\" />\n<script id=\"boot\">go()</script>\n\
+         <div id=\"\">empty</div>\n</body></html>\n",
+    );
+    assert_eq!(
+        found,
+        pairs(&[
+            ("main", "element"),
+            ("intro", "element"),
+            ("bare", "element"),
+            ("logo", "element"),
+            ("boot", "element"),
+        ])
+    );
+}
