@@ -56,6 +56,28 @@ Each entry contains a short `uid` to correlate the input and output phases of th
 
 Logged payloads go through the same secret masking as intercepted output, and the file is created `0600` (owner-only). It still contains file contents and command output, so review it before attaching it to a bug report.
 
+### Excluding commands
+
+To run some shell commands without ecotokens, list them in `exclusions` in `~/.config/ecotokens/config.json`:
+
+```json
+{
+  "exclusions": ["terraform plan", "kubectl logs"]
+}
+```
+
+A command is excluded when it starts with one of these strings (blanks around it are ignored). Matching is by prefix,
+so `git` also excludes `gitk` and every `git` subcommand.
+
+An excluded command is not routed through `ecotokens filter`: it runs as the agent wrote it, and its output reaches the
+model **neither filtered nor secret-masked**. Only exclude commands whose output you are willing to send to the model as
+is. (Codex is a partial exception: its post-tool hook still adds a filtered copy of the output as extra context, next
+to the raw output.)
+
+Exclusions are applied by the hook-based agents: Claude Code, Antigravity, Codex, Gemini CLI and Qwen Code. The Pi and
+OpenCode plugins and the Hermes plugin do not read them; there, run the command outside the agent or uninstall
+ecotokens for that agent (`ecotokens uninstall --target <agent>`).
+
 ### Long-running commands
 
 `ecotokens filter` keeps a long build, test run, `docker logs` or `git push` visible while it runs, without letting raw output into the

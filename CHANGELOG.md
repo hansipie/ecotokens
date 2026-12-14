@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Deleted files no longer survive a model change in the BM25 index**: switching `embed_provider` to another model reset the per-file timestamps before deleted files were detected, so a file deleted before the switch stayed searchable for good, until `index --reset`. Deletions are now detected from the previous run's file list (#174).
 - **Watchers running a replaced binary**: after `cargo install` or `ecotokens update`, running watchers kept the old code until they were stopped. A background watcher now notices within a minute that its binary was replaced and restarts on the new one in place, keeping its PID, systemd unit and sessions (#173).
 
+### Documentation
+
+- **When not to use ecotokens**: a new README section lists the cases where ecotokens is the wrong tool or should be bypassed (exact raw output, few large outputs, debugging, data-protection needs, unsupported agents, no local binaries) and how to bypass it. `docs/configuration.md` now documents the `exclusions` setting, including that excluded commands are not secret-masked (#82).
+
 ## [0.34.0] - 2026-12-11
 
 ### Added

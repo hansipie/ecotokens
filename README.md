@@ -195,6 +195,29 @@ Filtering is aggressive on noise, conservative on signal:
 - **UTF-8 safe truncation** - truncation always happens at character boundaries, never mid-codepoint
 - **Head + tail preservation** - when generic truncation applies, the first and last 20 lines are always kept (start context + end result)
 
+## When not to use ecotokens
+
+ecotokens is a filtering layer. Sometimes no filtering layer is the better choice:
+
+- **Your agent sessions rarely produce large outputs.** If you mostly run short commands, there is little to save, and
+  every intercepted command still goes through an extra process.
+- **You need exact, byte-for-byte output every time.** Filtering is lossy by design. `ecotokens show ID` gives back
+  the full output, but secrets in it stay `[REDACTED]`, entries are capped at 2 MiB and expire, and not every
+  interception gets an id (see [raw output recovery](docs/raw-output-recovery.md#known-limits)).
+- **You are debugging a command's exact output, or ecotokens itself.** Compare with the unfiltered output first: run
+  the command outside the agent, or exclude it (below). `ecotokens filter --debug -- CMD` prints the filtered output of
+  one command with its token counts before and after.
+- **You need a data-protection guarantee.** Secret masking matches [known patterns](docs/secret-patterns.md); it is a
+  safety net, not a DLP tool, and an unknown secret format passes through. Excluded commands are not masked at all.
+- **Your agent is not supported.** ecotokens works through the hooks, plugins and MCP support of the agents listed in
+  [Requirements](#requirements). Coverage also differs between them: Antigravity and Codex, for example, only filter
+  shell output ([matrix](docs/harness-feature-matrix.md)).
+- **You cannot install a local binary.** ecotokens is a native executable on your machine, not a hosted service.
+
+To bypass it for some shell commands, list their prefixes in `exclusions` (see
+[Excluding commands](docs/configuration.md#excluding-commands)). To stop it for an agent, run
+`ecotokens uninstall --target <agent>`.
+
 ## Optional features
 
 Everything below is **off by default**. Core filtering needs none of it.
@@ -217,7 +240,7 @@ command or a message.
 |-------|-------|
 | Per-agent setup, build from source, uninstall | [`docs/installation.md`](docs/installation.md) |
 | Every command, shell completions, gain dashboard | [`docs/commands.md`](docs/commands.md) |
-| Settings, debug logging, long-running commands, cost price, abbreviations | [`docs/configuration.md`](docs/configuration.md) |
+| Settings, excluding commands, debug logging, long-running commands, cost price, abbreviations | [`docs/configuration.md`](docs/configuration.md) |
 | Command families and their filters | [`docs/filters.md`](docs/filters.md) |
 | Search, embeddings, watch, duplicates, MCP tools | [`docs/code-intelligence.md`](docs/code-intelligence.md), [`docs/mcp-server.md`](docs/mcp-server.md) |
 | AI summarization and text rewrite (local Ollama) | [`docs/local-models.md`](docs/local-models.md) |
