@@ -9,7 +9,21 @@ pub mod text_docs;
 /// Extensions parsed into symbols with a tree-sitter grammar.
 pub const CODE_EXTENSIONS: &[&str] = &[
     "rs", "py", "js", "ts", "jsx", "tsx", "c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "gd",
+    "go", "java", "sh", "bash", "html", "css",
 ];
+
+/// Code extensions whose symbols leave part of the file out, or overlap: Java
+/// methods sit inside their class, shell commands outside any function, HTML
+/// outside any element with an `id`. Search splits these files into line
+/// windows, so nothing goes missing; their symbols still feed `outline`,
+/// `symbol` and `trace`.
+pub const SEARCH_BY_LINES_EXTENSIONS: &[&str] = &["java", "sh", "bash", "html", "css"];
+
+/// True when search splits files with extension `ext` into line windows even
+/// though they have symbols.
+pub fn is_searched_by_lines(ext: &str) -> bool {
+    SEARCH_BY_LINES_EXTENSIONS.contains(&ext)
+}
 
 /// Extensions split into structural sections (headings, tables, top-level keys).
 pub const TEXT_DOC_EXTENSIONS: &[&str] = &["md", "markdown", "toml", "json", "yaml", "yml"];

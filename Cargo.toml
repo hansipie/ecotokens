@@ -52,6 +52,11 @@ tree-sitter-typescript = "0.23"
 tree-sitter-c = "0.24"
 tree-sitter-cpp = "0.23"
 tree-sitter-gdscript = "6.1"
+tree-sitter-go = "0.25"
+tree-sitter-java = "0.23"
+tree-sitter-bash = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.25"
 
 # P3 daemon — file watcher
 notify = "9"

@@ -225,7 +225,7 @@ fn semantic_chunks_for_file(
         }
     }
 
-    let chunks = if !raw_symbols.is_empty() {
+    let chunks = if !raw_symbols.is_empty() && !super::is_searched_by_lines(ext_str) {
         chunk_file_by_symbols(&raw_symbols, rel_path)
     } else {
         chunk_file_by_lines(content, rel_path)
@@ -582,7 +582,6 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
         seen_chunk_ids.extend(chunk_ids.iter().cloned());
 
         // ── BM25 indexing ───────────────────────────────────────────────────
-        let is_symbolic_batch = !raw_symbols.is_empty();
         for chunk in &bm25_chunks {
             writer.add_document(doc!(
                 file_path_field  => chunk.file_path.clone(),
@@ -592,7 +591,7 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
                 _symbol_id_field => chunk.id.clone(),
             ))?;
             chunk_count += 1;
-            if is_symbolic_batch {
+            if chunk.is_symbolic {
                 symbolic_chunk_count += 1;
             }
 

@@ -70,14 +70,7 @@ pub fn find_callees(
             .get_first(line_start_field)
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        let name = sid
-            .split("::")
-            .last()
-            .unwrap_or("")
-            .split('#')
-            .next()
-            .unwrap_or("")
-            .to_string();
+        let name = super::symbol_name_from_id(&sid).to_string();
         symbol_names.insert(name.clone());
         symbol_docs.push((sid, name, file, source, line_start));
     }

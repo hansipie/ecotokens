@@ -440,6 +440,80 @@ fn markdown_extension_is_indexed() {
 }
 
 #[test]
+fn go_java_shell_html_css_files_are_indexed_with_symbols() {
+    use ecotokens::search::query::{search_index, SearchOptions};
+    use ecotokens::search::symbols::lookup_symbol;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    let files = [
+        ("main.go", "package main\n\nfunc main() {}\n"),
+        ("App.java", "public class App {\n    void run() {}\n}\n"),
+        (
+            "build.sh",
+            "#!/bin/sh\nbuild() { echo hi; }\necho toplevelmarker\n",
+        ),
+        (
+            "index.html",
+            "<!DOCTYPE html>\n<html><body><div id=\"main\">Hi</div></body></html>\n",
+        ),
+        ("site.css", "body {\n    margin: 0;\n}\n"),
+    ];
+    for (name, content) in files {
+        fs::write(src.path().join(name), content).unwrap();
+    }
+    for (name, _) in files {
+        let ext = name.rsplit('.').next().unwrap();
+        assert!(
+            ecotokens::search::is_code_extension(ext),
+            ".{ext} should be parsed for symbols"
+        );
+    }
+
+    let stats = index_directory(IndexOptions {
+        reset: true,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: ecotokens::config::settings::EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+
+    assert_eq!(stats.file_count, files.len() as u32);
+    // Go is split by symbols; Java, shell, HTML and CSS by lines, one window
+    // each here.
+    assert_eq!(stats.symbolic_chunk_count, 1);
+    assert_eq!(stats.chunk_count, files.len() as u32);
+
+    for id in [
+        "main.go::main#fn",
+        "App.java::run#fn",
+        "build.sh::build#fn",
+        "index.html::main#element",
+        "site.css::body#rule",
+    ] {
+        assert!(
+            lookup_symbol(id, idx.path()).unwrap().is_some(),
+            "symbol {id} should be indexed"
+        );
+    }
+
+    // A shell command outside any function stays searchable.
+    let results = search_index(SearchOptions {
+        query: "toplevelmarker".to_string(),
+        top_k: 3,
+        index_dir: idx.path().to_path_buf(),
+        embed_provider: ecotokens::config::settings::EmbedProvider::None,
+    })
+    .unwrap();
+    assert!(
+        results.iter().any(|r| r.file_path == "build.sh"),
+        "top-level shell code should be found, got: {results:?}"
+    );
+}
+
+#[test]
 fn noisy_directories_are_not_indexed_outside_git() {
     let src = TempDir::new().unwrap();
     let idx = TempDir::new().unwrap();
