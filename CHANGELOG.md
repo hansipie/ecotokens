@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **When not to use ecotokens**: a new README section lists the cases where ecotokens is the wrong tool or should be bypassed (exact raw output, few large outputs, debugging, data-protection needs, unsupported agents, no local binaries) and how to bypass it. `docs/configuration.md` now documents the `exclusions` setting, including that excluded commands are not secret-masked (#82).
+
 ### Fixed
 
 - **Auto-watch watchers outliving their sessions**: a watcher only stopped when its session count dropped to zero, but every `SessionStart` added one, including compactions, which have no matching `SessionEnd`, and a session closed without its end hook (terminal closed, crash) was never released. Watchers for projects with no open session kept running for days, holding gigabytes of memory. Sessions are now identified by the agent process that hosts them (Claude Code, Pi, Hermes, Qwen Code), or by the harness session id when the process cannot be told: a session reopened by `/clear`, compaction or resume is counted once, and one whose agent has exited is dropped. Every minute, a background watcher checks for agents that have exited and stops once none of its sessions is left. Counts written by older versions are still honoured but cannot be checked: run `ecotokens watch --stop <dir>` once for a watcher that is left over. A `/clear` no longer stops the watcher and reindexes from scratch either (#173).
