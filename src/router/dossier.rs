@@ -8,7 +8,7 @@
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -115,7 +115,7 @@ fn bullets(items: &[String]) -> Option<String> {
 }
 
 fn git_output(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut child = Command::new("git")
+    let mut child = crate::git_env::git()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

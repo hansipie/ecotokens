@@ -8,18 +8,7 @@
 
 use std::process::Command;
 
-/// Variables that make git use another repository, index or work tree than
-/// the one found from the current directory.
-pub const REPO_ENV_VARS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_NAMESPACE",
-    "GIT_PREFIX",
-];
+pub use ecotokens::git_env::REPO_ENV_VARS;
 
 /// Removes [`REPO_ENV_VARS`] from `cmd`, so git (or a binary that runs git)
 /// works on the repository of its current directory.
