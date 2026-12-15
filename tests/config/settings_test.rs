@@ -264,3 +264,67 @@ fn embed_provider_without_model_falls_back_to_candle_all_minilm() {
         serde_json::from_str(r#"{"embed_provider": {"type": "ollama", "model": " "}}"#).unwrap();
     assert_eq!(blank.embed_provider, candle.embed_provider);
 }
+
+#[test]
+fn ollama_host_bare_host_gets_scheme_and_default_port() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    assert_eq!(
+        normalize_ollama_host("gpu-box").as_deref(),
+        Some("http://gpu-box:11434")
+    );
+    assert_eq!(
+        normalize_ollama_host("10.0.0.5:8080").as_deref(),
+        Some("http://10.0.0.5:8080")
+    );
+    assert_eq!(
+        normalize_ollama_host("http://localhost:11434/").as_deref(),
+        Some("http://localhost:11434")
+    );
+    assert_eq!(normalize_ollama_host("  "), None);
+}
+
+#[test]
+fn ollama_host_bare_ipv6_is_bracketed() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    assert_eq!(
+        normalize_ollama_host("::1").as_deref(),
+        Some("http://[::1]:11434")
+    );
+    assert_eq!(
+        normalize_ollama_host("[::1]:8080").as_deref(),
+        Some("http://[::1]:8080")
+    );
+}
+
+#[test]
+fn three_features_resolve_the_same_default_ollama_url() {
+    use ecotokens::config::settings::{resolve_ollama_url, DEFAULT_OLLAMA_URL};
+    let saved = std::env::var("OLLAMA_HOST").ok();
+    std::env::remove_var("OLLAMA_HOST");
+
+    // Embedding with no url, AI summary and rewrite with no url all share the default.
+    let embed: EmbedProvider =
+        serde_json::from_str(r#"{"type": "ollama", "model": "nomic-embed-text"}"#).unwrap();
+    let EmbedProvider::Ollama { url, .. } = &embed else {
+        panic!("expected ollama provider");
+    };
+    assert_eq!(resolve_ollama_url(Some(url)).0, DEFAULT_OLLAMA_URL);
+    assert_eq!(
+        resolve_ollama_url(None),
+        (DEFAULT_OLLAMA_URL.to_string(), "default")
+    );
+
+    // OLLAMA_HOST applies to the embedding provider, and is not written into the saved config.
+    std::env::set_var("OLLAMA_HOST", "gpu-box");
+    assert_eq!(resolve_ollama_url(Some(url)).0, "http://gpu-box:11434");
+    let saved_json = serde_json::to_string(&embed).unwrap();
+    assert!(
+        !saved_json.contains("gpu-box"),
+        "env leaked into config: {saved_json}"
+    );
+
+    match saved {
+        Some(v) => std::env::set_var("OLLAMA_HOST", v),
+        None => std::env::remove_var("OLLAMA_HOST"),
+    }
+}

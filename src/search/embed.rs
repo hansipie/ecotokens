@@ -5,7 +5,10 @@ pub fn embed_text(text: &str, provider: &EmbedProvider) -> Option<Vec<f32>> {
     match provider {
         EmbedProvider::None | EmbedProvider::Legacy => None,
         EmbedProvider::Candle { model } => embed_text_candle(text, model),
-        EmbedProvider::Ollama { url, model } => embed_text_ollama(text, url, model),
+        EmbedProvider::Ollama { url, model } => {
+            let url = crate::config::settings::resolve_ollama_url(Some(url)).0;
+            embed_text_ollama(text, &url, model)
+        }
     }
 }
 

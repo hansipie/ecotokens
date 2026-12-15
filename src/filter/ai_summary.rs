@@ -6,9 +6,6 @@ use crate::filter::generic;
 use std::time::Duration;
 
 #[cfg(feature = "ai-summary")]
-const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
-
-#[cfg(feature = "ai-summary")]
 fn is_json_content(output: &str) -> bool {
     let trimmed = output.trim();
     if !(trimmed.starts_with('{') || trimmed.starts_with('[')) {
@@ -39,10 +36,8 @@ pub fn try_ai_summary(output: &str, settings: &Settings) -> Result<String, Strin
         return Err("Structured JSON content detected".into());
     }
 
-    let ollama_url = settings
-        .ai_summary_url
-        .as_deref()
-        .unwrap_or(DEFAULT_OLLAMA_URL);
+    let ollama_url =
+        crate::config::settings::resolve_ollama_url(settings.ai_summary_url.as_deref()).0;
 
     // Guard: only allow requests to localhost (prevent SSRF).
     // Covers standard loopback forms; IPv4-mapped IPv6 (::ffff:127.0.0.1)
