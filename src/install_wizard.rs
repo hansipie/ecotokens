@@ -13,9 +13,6 @@ use std::time::Duration;
 /// Default Ollama model proposed for AI summaries.
 pub use crate::config::settings::DEFAULT_LOCAL_MODEL as DEFAULT_AI_SUMMARY_MODEL;
 
-/// Ollama base URL used when `ai_summary_url` is not set.
-pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
-
 /// What the assistant found about Ollama on this machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum OllamaStatus {

@@ -8,6 +8,52 @@ pub const DEFAULT_LOCAL_MODEL: &str = "llama3.2:latest";
 /// all-MiniLM-L6-v2 as a Candle (HuggingFace) model id: the default embedding model.
 pub const DEFAULT_CANDLE_EMBED_MODEL: &str = "sentence-transformers/all-MiniLM-L6-v2";
 
+/// Ollama base URL used when no URL is configured and `OLLAMA_HOST` is unset.
+pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
+
+/// Default Ollama port, applied when `OLLAMA_HOST` names a host without one.
+const DEFAULT_OLLAMA_PORT: u16 = 11434;
+
+/// Normalizes an `OLLAMA_HOST`-style value the way Ollama reads it: a bare
+/// `host`, a `host:port`, or a full URL. A missing scheme means `http://` and a
+/// missing port means 11434. Returns `None` for an empty value.
+pub fn normalize_ollama_host(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let with_scheme = if raw.contains("://") {
+        raw.to_string()
+    } else if raw.matches(':').count() > 1 && !raw.starts_with('[') {
+        // Bare IPv6 address: brackets are needed before a port can be added.
+        format!("http://[{raw}]")
+    } else {
+        format!("http://{raw}")
+    };
+    let mut url = with_scheme.parse::<reqwest::Url>().ok()?;
+    if url.port().is_none() {
+        url.set_port(Some(DEFAULT_OLLAMA_PORT)).ok()?;
+    }
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+/// Resolves the effective Ollama URL: the configured value, else `OLLAMA_HOST`,
+/// else [`DEFAULT_OLLAMA_URL`]. The second item names that source
+/// (`"configured"`, `"OLLAMA_HOST"` or `"default"`). An empty configured value
+/// counts as not configured.
+pub fn resolve_ollama_url(configured: Option<&str>) -> (String, &'static str) {
+    if let Some(url) = configured.map(str::trim).filter(|u| !u.is_empty()) {
+        return (url.to_string(), "configured");
+    }
+    match std::env::var("OLLAMA_HOST")
+        .ok()
+        .and_then(|v| normalize_ollama_host(&v))
+    {
+        Some(url) => (url, "OLLAMA_HOST"),
+        None => (DEFAULT_OLLAMA_URL.to_string(), "default"),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EmbedProvider {
@@ -19,7 +65,9 @@ pub enum EmbedProvider {
     /// Disabled — embed_text returns None, search falls back to BM25 only.
     None,
     /// Ollama HTTP embedding API (e.g. qwen3-embedding:latest). An Ollama provider without a
-    /// model is not valid: it falls back to Candle's all-MiniLM-L6-v2.
+    /// model is not valid: it falls back to Candle's all-MiniLM-L6-v2. An empty `url` means
+    /// "not configured": it is resolved at use time (see [`resolve_ollama_url`]), so the
+    /// environment is never written into the saved config.
     Ollama { url: String, model: String },
     /// Catch-all for legacy configs (ollama, lm_studio) — migrated to Candle at load time.
     Legacy,
@@ -45,7 +93,7 @@ impl<'de> serde::Deserialize<'de> for EmbedProvider {
                 let url = value
                     .get("url")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("http://localhost:11434")
+                    .unwrap_or("")
                     .to_string();
                 match value
                     .get("model")
@@ -97,7 +145,7 @@ pub struct Settings {
     pub ai_summary_enabled: bool,
     #[serde(default)]
     pub ai_summary_model: Option<String>,
-    /// Ollama base URL for AI summary (defaults to "http://localhost:11434")
+    /// Ollama base URL for AI summary (defaults to `OLLAMA_HOST`, then "http://localhost:11434")
     #[serde(default)]
     pub ai_summary_url: Option<String>,
     /// Minimum token count to trigger AI summarization (default: 2500)
@@ -127,7 +175,7 @@ pub struct Settings {
     /// then a built-in default, at call time.
     #[serde(default)]
     pub rewrite_model: Option<String>,
-    /// Ollama base URL for rewrite (defaults to "http://localhost:11434"). Must
+    /// Ollama base URL for rewrite (defaults to `OLLAMA_HOST`, then "http://localhost:11434"). Must
     /// resolve to the local machine (FR-019).
     #[serde(default)]
     pub rewrite_url: Option<String>,

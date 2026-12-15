@@ -2002,10 +2002,7 @@ fn cmd_install_wizard(mode: install_wizard::Mode) {
         // Probed once before the screen opens; a short timeout keeps the
         // start instant when nothing listens.
         ollama: install_wizard::detect_ollama(
-            settings
-                .ai_summary_url
-                .as_deref()
-                .unwrap_or(install_wizard::DEFAULT_OLLAMA_URL),
+            &config::settings::resolve_ollama_url(settings.ai_summary_url.as_deref()).0,
             std::time::Duration::from_millis(800),
         ),
     };
@@ -2161,10 +2158,7 @@ fn cmd_install_wizard(mode: install_wizard::Mode) {
         // Keep the Ollama URL already in use, else the AI summary one.
         let url = match &s.embed_provider {
             EmbedProvider::Ollama { url, .. } => url.clone(),
-            _ => s
-                .ai_summary_url
-                .clone()
-                .unwrap_or_else(|| install_wizard::DEFAULT_OLLAMA_URL.to_string()),
+            _ => config::settings::resolve_ollama_url(s.ai_summary_url.as_deref()).0,
         };
         s.embed_provider = match embed {
             EmbedChoice::None => EmbedProvider::None,
@@ -2891,9 +2885,8 @@ fn cmd_config(
             "none" => EmbedProvider::None,
             "ollama" => match embed_model.as_deref().filter(|m| !m.trim().is_empty()) {
                 Some(model) => EmbedProvider::Ollama {
-                    url: embed_url
-                        .clone()
-                        .unwrap_or_else(|| "http://localhost:11434".to_string()),
+                    // Empty = not configured; resolved at use time, not saved.
+                    url: embed_url.clone().unwrap_or_default(),
                     model: model.to_string(),
                 },
                 None => {
@@ -2942,7 +2935,10 @@ fn cmd_config(
         EmbedProvider::None => "none".to_string(),
         EmbedProvider::Legacy => "legacy (will migrate to candle on next save)".to_string(),
         EmbedProvider::Candle { model } => format!("candle model={model}"),
-        EmbedProvider::Ollama { url, model } => format!("ollama url={url} model={model}"),
+        EmbedProvider::Ollama { url, model } => {
+            let (url, source) = config::settings::resolve_ollama_url(Some(url));
+            format!("ollama url={url} ({source}) model={model}")
+        }
     };
 
     let hook_installed = install::is_hook_installed(&settings_path);
@@ -2973,13 +2969,12 @@ fn cmd_config(
                 .as_deref()
                 .unwrap_or("llama3.2:latest (default)")
         );
-        println!(
-            "ai_summary_url        : {}",
-            settings
-                .ai_summary_url
-                .as_deref()
-                .unwrap_or("http://localhost:11434 (default)")
-        );
+        let (ai_url, ai_url_source) =
+            config::settings::resolve_ollama_url(settings.ai_summary_url.as_deref());
+        println!("ai_summary_url        : {ai_url} ({ai_url_source})");
+        let (rewrite_url, rewrite_url_source) =
+            config::settings::resolve_ollama_url(settings.rewrite_url.as_deref());
+        println!("rewrite_url           : {rewrite_url} ({rewrite_url_source})");
         println!(
             "rewrite_model         : {}",
             settings
