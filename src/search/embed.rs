@@ -1,5 +1,15 @@
 use crate::config::settings::EmbedProvider;
 
+/// Model identifier used for the persisted semantic index, when embeddings are enabled.
+pub fn configured_model_id(provider: &EmbedProvider) -> Option<&str> {
+    match provider {
+        EmbedProvider::Candle { model } | EmbedProvider::Ollama { model, .. } => {
+            Some(model.as_str())
+        }
+        EmbedProvider::None | EmbedProvider::Legacy => None,
+    }
+}
+
 /// Obtient l'embedding d'un texte via le provider configuré.
 pub fn embed_text(text: &str, provider: &EmbedProvider) -> Option<Vec<f32>> {
     match provider {
