@@ -310,14 +310,14 @@ struct Acc {
 
 impl Acc {
     fn finish(mut self) -> GroupStats {
-        let avg = |(sum, n): (f64, u64)| (n > 0).then(|| sum / n as f64);
+        let avg = |(sum, n): (f64, u64)| (n > 0).then_some(sum / n as f64);
         let total = |(sum, n): (i64, u64)| (n > 0).then_some(sum);
-        let avg_int = |(sum, n): (i64, u64)| (n > 0).then(|| sum as f64 / n as f64);
+        let avg_int = |(sum, n): (i64, u64)| (n > 0).then_some(sum as f64 / n as f64);
         self.stats.success_rate =
-            (self.stats.judged > 0).then(|| self.successes as f64 / self.stats.judged as f64);
+            (self.stats.judged > 0).then_some(self.successes as f64 / self.stats.judged as f64);
         let manual = self.stats.judged - self.stats.judged_by_reviewer;
         self.stats.success_rate_manual =
-            (manual > 0).then(|| self.manual_successes as f64 / manual as f64);
+            (manual > 0).then_some(self.manual_successes as f64 / manual as f64);
         self.stats.avg_tokens = avg(self.tokens);
         self.stats.avg_cost_usd = avg(self.cost);
         self.stats.measured = self.tokens_in.1;
