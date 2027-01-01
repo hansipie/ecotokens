@@ -30,8 +30,8 @@ impl OllamaProvider {
         let parsed = url
             .parse::<reqwest::Url>()
             .map_err(|e| format!("invalid rewrite URL: {e}"))?;
-        let host = parsed.host_str().unwrap_or("");
-        if !matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+        if !crate::config::settings::is_localhost_url(&parsed) {
+            let host = parsed.host_str().unwrap_or("");
             return Err(format!("rewrite URL must point to localhost, got: {host}"));
         }
         Ok(Self { url, model })

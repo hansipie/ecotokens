@@ -2155,10 +2155,11 @@ fn cmd_install_wizard(mode: install_wizard::Mode) {
     }
     let mut reindex = false;
     if let Some(embed) = &plan.embed {
-        // Keep the Ollama URL already in use, else the AI summary one.
+        // Keep the Ollama URL already in use, else the AI summary one if it is
+        // configured. Empty = resolved at use time, so OLLAMA_HOST is not saved.
         let url = match &s.embed_provider {
             EmbedProvider::Ollama { url, .. } => url.clone(),
-            _ => config::settings::resolve_ollama_url(s.ai_summary_url.as_deref()).0,
+            _ => s.ai_summary_url.clone().unwrap_or_default(),
         };
         s.embed_provider = match embed {
             EmbedChoice::None => EmbedProvider::None,
@@ -2931,12 +2932,16 @@ fn cmd_config(
         }
     }
 
+    let shown_url = |configured: Option<&str>| {
+        let (url, source) = config::settings::resolve_ollama_url(configured);
+        (config::settings::redact_url_credentials(&url), source)
+    };
     let provider_str = match &settings.embed_provider {
         EmbedProvider::None => "none".to_string(),
         EmbedProvider::Legacy => "legacy (will migrate to candle on next save)".to_string(),
         EmbedProvider::Candle { model } => format!("candle model={model}"),
         EmbedProvider::Ollama { url, model } => {
-            let (url, source) = config::settings::resolve_ollama_url(Some(url));
+            let (url, source) = shown_url(Some(url));
             format!("ollama url={url} ({source}) model={model}")
         }
     };
@@ -2969,11 +2974,9 @@ fn cmd_config(
                 .as_deref()
                 .unwrap_or("llama3.2:latest (default)")
         );
-        let (ai_url, ai_url_source) =
-            config::settings::resolve_ollama_url(settings.ai_summary_url.as_deref());
+        let (ai_url, ai_url_source) = shown_url(settings.ai_summary_url.as_deref());
         println!("ai_summary_url        : {ai_url} ({ai_url_source})");
-        let (rewrite_url, rewrite_url_source) =
-            config::settings::resolve_ollama_url(settings.rewrite_url.as_deref());
+        let (rewrite_url, rewrite_url_source) = shown_url(settings.rewrite_url.as_deref());
         println!("rewrite_url           : {rewrite_url} ({rewrite_url_source})");
         println!(
             "rewrite_model         : {}",

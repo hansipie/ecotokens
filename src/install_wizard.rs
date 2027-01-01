@@ -100,12 +100,9 @@ fn detect_ollama_with(
     timeout: Duration,
     path_var: Option<&std::ffi::OsStr>,
 ) -> OllamaStatus {
-    let local = url.parse::<reqwest::Url>().ok().is_some_and(|u| {
-        matches!(
-            u.host_str(),
-            Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
-        )
-    });
+    let local = url
+        .parse::<reqwest::Url>()
+        .is_ok_and(|u| crate::config::settings::is_localhost_url(&u));
     if local {
         let tags = crate::http::client_builder()
             .timeout(timeout)

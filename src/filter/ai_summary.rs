@@ -46,8 +46,8 @@ pub fn try_ai_summary(output: &str, settings: &Settings) -> Result<String, Strin
         let parsed = ollama_url
             .parse::<reqwest::Url>()
             .map_err(|e| format!("Invalid Ollama URL: {e}"))?;
-        let host = parsed.host_str().unwrap_or("");
-        if !matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        if !crate::config::settings::is_localhost_url(&parsed) {
+            let host = parsed.host_str().unwrap_or("");
             return Err(format!("Ollama URL must point to localhost, got: {host}"));
         }
     }

@@ -355,3 +355,44 @@ fn test_config_ollama_without_model_falls_back_to_candle() {
     assert_eq!(v["embed_provider"]["type"], "ollama");
     assert_eq!(v["embed_provider"]["model"], "qwen3-embedding:latest");
 }
+
+#[test]
+fn test_ollama_host_is_shown_but_not_saved() {
+    let dir = tempdir().unwrap();
+    let run = |args: &[&str], ollama_host: Option<&str>| {
+        let mut cmd = Command::new(ecotokens());
+        cmd.args(args)
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env_remove("OLLAMA_HOST");
+        if let Some(host) = ollama_host {
+            cmd.env("OLLAMA_HOST", host);
+        }
+        let out = cmd.output().expect("failed to run ecotokens");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    let host = Some("https://user:hunter2@gpu-box:8443");
+    let out = run(
+        &["config", "--embed-provider", "ollama", "--embed-model", "m"],
+        host,
+    );
+    assert_eq!(
+        out.matches("https://***@gpu-box:8443 (OLLAMA_HOST)")
+            .count(),
+        3,
+        "embedding, AI summary and rewrite share the URL: {out}"
+    );
+    assert!(!out.contains("hunter2"), "credentials shown: {out}");
+
+    let saved = std::fs::read_to_string(dir.path().join("ecotokens/config.json")).unwrap();
+    assert!(
+        !saved.contains("gpu-box"),
+        "env leaked into config: {saved}"
+    );
+    let out = run(&["config"], None);
+    assert_eq!(
+        out.matches("http://localhost:11434 (default)").count(),
+        3,
+        "{out}"
+    );
+}

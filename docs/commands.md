@@ -35,7 +35,7 @@ Every `ecotokens` command, shell completions, the gain dashboard and the filter 
 | `ecotokens gain price --input X --output Y` | Set the model price in USD per million tokens, used for the cost avoided figure of `gain` (cost stays `n/a` until set) |
 | `ecotokens config --embed-provider candle\|ollama\|none` | Set the embedding backend (`candle` = local BERT, `ollama` = Ollama HTTP API, `none` = BM25 only) |
 | `ecotokens config --embed-model MODEL` | Set the embedding model (e.g. `qwen3-embedding:latest` for Ollama, or a HuggingFace ID for Candle) |
-| `ecotokens config --embed-url URL` | Set the Ollama base URL (default: `http://localhost:11434`) |
+| `ecotokens config --embed-url URL` | Set the Ollama base URL, with `--embed-provider ollama --embed-model MODEL` (default: `OLLAMA_HOST`, then `http://localhost:11434`) |
 | `ecotokens config --jev true\|false` | Enable or disable TypeSafe Jev judgments (requires `TYPESAFE_API_KEY`) |
 | `ecotokens config --jev-line-select true\|false` | Enable or disable Jev line selection in the generic filter |
 | `ecotokens index [--path DIR]` | Index a codebase for BM25 + symbolic search |
