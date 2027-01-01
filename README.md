@@ -225,7 +225,7 @@ Everything below is **off by default**. Core filtering needs none of it.
 | Feature | Runs | Details |
 |---------|------|---------|
 | AI summarization, text rewrite | Locally, with Ollama | [`docs/local-models.md`](docs/local-models.md) |
-| Vector search (embeddings) | Locally (Candle by default, or Ollama) | [`docs/code-intelligence.md`](docs/code-intelligence.md) |
+| Vector search (embeddings) | Locally (Candle by default, or Ollama). With a remote `embed_provider.url` or `OLLAMA_HOST`, the Ollama provider sends code chunks and search queries to that server | [`docs/code-intelligence.md`](docs/code-intelligence.md) |
 | Word abbreviations | Locally | [`docs/configuration.md`](docs/configuration.md) |
 | Jev judgments | **Sends masked excerpts to TypeSafe** (`api.typesafe.ai`) | [`docs/jev-integration.md`](docs/jev-integration.md) |
 | Model router (Claude Code) | **Sends every message you type, masked, to TypeSafe** | [`docs/model-router.md`](docs/model-router.md) |
@@ -261,7 +261,7 @@ command or a message.
 - Rust ≥ 1.75 (stable)
 - One or more of: Claude Code (with hook support), Antigravity (CLI, 2.0, or IDE), Codex, Hermes, Pi ≥ 0.62.0, Gemini CLI ≥ 0.1.0, Qwen Code, OpenCode
 - Internet access on first use (Candle downloads `all-MiniLM-L6-v2` ~90 MB from HuggingFace Hub; cached locally after that)
-- Ollama (optional, for AI summarization, [text rewrite](docs/local-models.md) and/or Ollama-backed embeddings), running locally with at least the `llama3.2:latest` model pulled (`ollama pull llama3.2`). It is the default model of AI summaries and rewrite; set `ai_summary_model` / `rewrite_model` to use another one. An Ollama embedding provider needs an explicit model; without one, ecotokens falls back to the built-in Candle all-MiniLM-L6-v2
+- Ollama (optional, for AI summarization, [text rewrite](docs/local-models.md) and/or Ollama-backed embeddings), running locally with at least the `llama3.2:latest` model pulled (`ollama pull llama3.2`). It is the default model of AI summaries and rewrite; set `ai_summary_model` / `rewrite_model` to use another one. An Ollama embedding provider needs an explicit model; without one, ecotokens falls back to the built-in Candle all-MiniLM-L6-v2. When a feature has no URL configured (`embed_provider.url`, `ai_summary_url`, `rewrite_url`), ecotokens uses the `OLLAMA_HOST` environment variable (same syntax as Ollama: `host`, `host:port` or a URL; `0.0.0.0` and `::` mean this machine), else `http://localhost:11434`; `ecotokens config` shows which one applies. A URL already saved in `config.json` keeps precedence over `OLLAMA_HOST`. Non-local addresses are still refused for AI summary and rewrite
 - A [TypeSafe](https://docs.typesafe.ai) API key in the `TYPESAFE_API_KEY` environment variable (optional, for [Jev judgments](docs/jev-integration.md) and the [model router](docs/model-router.md)); without it, every Jev use falls back to the existing heuristic
 
 ## Contributing

@@ -65,6 +65,7 @@ fn stub_records_call_count() {
 
 mod localhost_guard {
     use super::*;
+    use ecotokens::config::settings::resolve_ollama_url_with;
 
     #[test]
     fn accepts_localhost() {
@@ -99,6 +100,21 @@ mod localhost_guard {
 
     #[test]
     fn default_url_is_localhost() {
-        OllamaProvider::new(None, "m".into()).expect("default URL must be localhost");
+        // Resolved without the ambient OLLAMA_HOST, which may be remote.
+        let (url, _) = resolve_ollama_url_with(None, None);
+        OllamaProvider::new(Some(&url), "m".into()).expect("default URL must be localhost");
+    }
+
+    #[test]
+    fn ollama_host_goes_through_the_guard() {
+        for local in ["0.0.0.0", "::1", ":8080", "localhost"] {
+            let (url, _) = resolve_ollama_url_with(None, Some(local));
+            OllamaProvider::new(Some(&url), "m".into())
+                .unwrap_or_else(|e| panic!("{local} must be accepted: {e}"));
+        }
+        let (url, _) = resolve_ollama_url_with(None, Some("gpu-box"));
+        let err = OllamaProvider::new(Some(&url), "m".into())
+            .expect_err("a remote OLLAMA_HOST must be rejected");
+        assert!(err.contains("gpu-box"), "got: {err}");
     }
 }
