@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Private keys cut before their END line are masked**: the key lines of such a block were shown in clear (on stderr, those after the first 200 lines). They are now masked also behind line numbers, `grep` or diff prefixes and timestamps, and in JSON. Text after a cut key stays visible: an END line with another label no longer hides everything before it (#170).
 - **AI summary refused `http://[::1]`**: the IPv6 loopback address is now accepted, as it already was for rewrite.
 - **Symbol names holding `::` or `#` in `trace`**: the name of a symbol is now read from its ID up to the last `#`, so a CSS selector such as `a::before` or `#main` is no longer cut short when tracing callers and callees.
 - **Project root misdetected under an inherited `GIT_DIR`**: git exports `GIT_DIR` to hooks and `rebase --exec` run in a linked worktree, and tools such as yadm or vcsh export it with `GIT_WORK_TREE`. The `git` that ecotokens runs to find the repository around a directory inherited them, so any directory, even a temporary one, became its own project root (or every directory mapped to `GIT_WORK_TREE`). Metrics and Jev stats could then be filed under the wrong project, the MCP server and `search` could scope the index to the wrong root, and the router dossier could diff another repository. These `git` calls now ignore the inherited repository variables and find the repository from the directory alone.

@@ -127,10 +127,69 @@ fn very_long_key_block_is_redacted_not_held_forever() {
             released.push_str(&t);
         }
     }
-    assert!(released.starts_with(REDACTED_KEY_BLOCK));
-    // Lines after the cap are no longer known to be in a key; the first
-    // release must be the redaction, never the body.
-    assert!(!released[..REDACTED_KEY_BLOCK.len()].contains(KEY_BODY));
+    assert_eq!(released, REDACTED_KEY_BLOCK);
+    // What follows the key is visible again, with its END line or without.
+    for end in ["-----END PRIVATE KEY-----\n", ""] {
+        let key = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}",
+            format!("{KEY_BODY}\n").repeat(300)
+        );
+        let text = format!("{key}{end}error: disk full\n{KEY_BODY}\n");
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let streamed = mask_all(&mut StderrMasker::default(), &lines);
+        assert_eq!(
+            streamed,
+            format!("{REDACTED_KEY_BLOCK}error: disk full\n{KEY_BODY}\n")
+        );
+    }
+}
+
+#[test]
+fn lines_after_a_cut_key_block_stay_visible() {
+    let begin = "-----BEGIN PRIVATE KEY-----\n";
+    let body = format!("{KEY_BODY}\n");
+    let other = "-----END RSA PRIVATE KEY-----\n";
+    let error = "error: disk full\n";
+    for (lines, expected) in [
+        // The stream ends
+        (
+            vec![begin, &body, error, "next line\n"],
+            format!("{REDACTED_KEY_BLOCK}{error}next line\n"),
+        ),
+        // The END line of another block
+        (
+            vec![begin, &body, error, other],
+            format!("{REDACTED_KEY_BLOCK}{error}{other}"),
+        ),
+        // Another block, which is complete
+        (
+            vec![
+                begin,
+                &body,
+                error,
+                begin,
+                &body,
+                "-----END PRIVATE KEY-----\n",
+            ],
+            format!("{REDACTED_KEY_BLOCK}{error}[PRIVATE_KEY]\n"),
+        ),
+    ] {
+        let streamed = mask_all(&mut StderrMasker::default(), &lines);
+        assert_eq!(streamed, expected, "{lines:?}");
+    }
+}
+
+#[test]
+fn end_and_begin_on_one_line_open_the_next_block() {
+    let lines = [
+        "-----BEGIN PRIVATE KEY-----\n",
+        &format!("{KEY_BODY}\n"),
+        "-----END PRIVATE KEY----------BEGIN EC PRIVATE KEY-----\n",
+        &format!("{KEY_BODY}\n"),
+        "-----END EC PRIVATE KEY-----\n",
+    ];
+    let streamed = mask_all(&mut StderrMasker::default(), &lines);
+    assert!(!streamed.contains(KEY_BODY), "key body leaked: {streamed}");
 }
 
 #[test]

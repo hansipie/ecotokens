@@ -33,12 +33,12 @@ Sensitive values are detected and replaced before any content reaches the model.
 | Stripe key (`sk_…`, `rk_…` — test/live/prod) | `[STRIPE_KEY]` |
 | Shopify Access token (`shpat_…`) / Shared Secret (`shpss_…`) | `[SHOPIFY_TOKEN]` |
 | Bearer token | `[BEARER_TOKEN]` |
-| PEM private key | `[PRIVATE_KEY]` |
+| PEM private key or PGP private key block (one cut before its END line: its key lines) | `[PRIVATE_KEY]` |
 | `.env` secrets (`SECRET=`, `TOKEN=`, `API_KEY=`…) | `[REDACTED]` |
 | JWT token | `[JWT_TOKEN]` |
 | URL credentials (`user:pass@host`) | `[CREDENTIALS]` |
 
-The implementation lives in [`src/masking/patterns.rs`](../src/masking/patterns.rs).
+The implementation lives in [`src/masking/patterns.rs`](../src/masking/patterns.rs), private key blocks in [`src/masking/private_key.rs`](../src/masking/private_key.rs).
 
 ## Stored data
 

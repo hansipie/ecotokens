@@ -29,13 +29,13 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 
-use crate::masking;
+use crate::masking::{self, private_key};
 
 /// Maximum characters of the last stdout line shown in a heartbeat.
 const LAST_LINE_MAX_CHARS: usize = 80;
 
-/// Maximum lines held back while waiting for the end of a secret. A private
-/// key block longer than this is redacted rather than forwarded.
+/// Maximum lines held back while waiting for the end of a secret. The key lines
+/// of a private key block longer than this are redacted rather than forwarded.
 const MAX_HELD_LINES: usize = 200;
 
 /// Written in place of a private key block that never ends.
@@ -175,12 +175,9 @@ impl Progress {
         if is_error_line(line) {
             self.error_lines += 1;
         }
-        if self.in_private_key {
-            self.in_private_key = !is_key_end(line);
-            return;
-        }
-        if is_key_begin(line) && !is_key_end(line) {
-            self.in_private_key = true;
+        let was_in_private_key = self.in_private_key;
+        self.in_private_key = private_key::leaves_open(line).unwrap_or(was_in_private_key);
+        if was_in_private_key || self.in_private_key {
             return;
         }
         let after_open_secret = std::mem::replace(&mut self.after_open_secret, opens_secret(line));
@@ -246,67 +243,54 @@ fn truncate_chars(s: &str, max: usize) -> String {
 pub struct StderrMasker {
     held: Vec<String>,
     in_private_key: bool,
+    /// The key whose first lines were already redacted at the cap.
+    redacted_key: Option<private_key::OpenKey>,
 }
 
 impl StderrMasker {
     /// Take one line (with its newline, if any). Returns the masked text to
     /// write now, or `None` while a secret is still open.
     pub fn push_line(&mut self, line: &str) -> Option<String> {
+        if let Some(key) = self.redacted_key.take() {
+            if key.is_ended_by(line) {
+                return None;
+            }
+            if key.is_body(line) {
+                self.redacted_key = Some(key);
+                return None;
+            }
+        }
+        let marker = private_key::leaves_open(line);
+        // Another block: the one before it was cut.
+        let cut = (self.in_private_key && marker == Some(true)).then(|| self.flush().0);
         self.held.push(line.to_string());
-        if self.in_private_key {
-            if is_key_end(line) {
-                self.in_private_key = false;
-                return Some(self.flush());
-            }
-            if self.held.len() >= MAX_HELD_LINES {
-                self.held.clear();
-                self.in_private_key = false;
-                return Some(REDACTED_KEY_BLOCK.to_string());
-            }
-            return None;
+        self.in_private_key = marker.unwrap_or(self.in_private_key);
+        let open = self.in_private_key || opens_secret(line);
+        if open && self.held.len() < MAX_HELD_LINES {
+            return cut;
         }
-        if is_key_begin(line) && !is_key_end(line) {
-            self.in_private_key = true;
-            return None;
-        }
-        if opens_secret(line) && self.held.len() < MAX_HELD_LINES {
-            return None;
-        }
-        Some(self.flush())
+        self.in_private_key = false;
+        let (text, open_key) = self.flush();
+        self.redacted_key = open_key;
+        Some(cut.unwrap_or_default() + &text)
     }
 
-    /// Release what is still held once the stream has ended. A private key
-    /// block that never ended is redacted whole.
+    /// Release what is still held once the stream has ended. The key lines of a
+    /// private key block that never ended are redacted.
     pub fn finish(&mut self) -> Option<String> {
+        self.in_private_key = false;
         if self.held.is_empty() {
             return None;
         }
-        if self.in_private_key {
-            self.held.clear();
-            self.in_private_key = false;
-            return Some(REDACTED_KEY_BLOCK.to_string());
-        }
-        Some(self.flush())
+        Some(self.flush().0)
     }
 
-    fn flush(&mut self) -> String {
+    /// The masked text of the held lines, and the key they end in, if any.
+    fn flush(&mut self) -> (String, Option<private_key::OpenKey>) {
         let text: String = self.held.drain(..).collect();
-        masking::mask(&text).0
+        let keys = private_key::scan(&text, REDACTED_KEY_BLOCK.trim_end());
+        (masking::mask(&keys.text).0, keys.open)
     }
-}
-
-/// PEM and PGP private key armor lines end in `PRIVATE KEY-----` or
-/// `PRIVATE KEY BLOCK-----`.
-fn is_private_key_label(line: &str) -> bool {
-    line.contains("PRIVATE KEY-----") || line.contains("PRIVATE KEY BLOCK-----")
-}
-
-fn is_key_begin(line: &str) -> bool {
-    line.contains("-----BEGIN ") && is_private_key_label(line)
-}
-
-fn is_key_end(line: &str) -> bool {
-    line.contains("-----END ") && is_private_key_label(line)
 }
 
 /// Whether the line ends where a secret value would start on the next line,
