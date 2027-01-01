@@ -20,6 +20,48 @@ fn make_fixture(dir: &TempDir) {
     .unwrap();
 }
 
+fn start_embedding_server() -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind embedding server");
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_stop = Arc::clone(&stop);
+    let server = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf).expect("read embedding request");
+                    let body = r#"{"embedding":[0.1,0.2,0.3,0.4]}"#;
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\n\
+                         Content-Type: application/json\r\n\
+                         Content-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("send embedding response");
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("embedding server: {e}"),
+            }
+        }
+    });
+    (url, stop, server)
+}
+
 #[test]
 fn index_empty_directory_succeeds() {
     let src = TempDir::new().unwrap();
@@ -360,6 +402,390 @@ fn chunks_the_embedding_provider_cannot_embed_are_counted() {
 
     // Without a provider there is nothing to fail.
     assert_eq!(index(EmbedProvider::None).embed_failed_count, 0);
+}
+
+#[test]
+fn unreachable_provider_after_model_change_keeps_existing_hnsw_index() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    let src = TempDir::new().unwrap();
+    make_fixture(&src);
+    let idx = TempDir::new().unwrap();
+
+    // Existing semantic index built with an older model.
+    index_directory(IndexOptions {
+        reset: true,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+    HnswIndex::build(&[("main.rs::main#fn".to_string(), vec![1.0, 0.0])])
+        .save(idx.path())
+        .unwrap();
+    HnswMeta {
+        model_id: "old-model".to_string(),
+        dimension: 2,
+        vector_count: 1,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    // The new provider is unreachable: the existing index must survive.
+    let new_provider = EmbedProvider::Ollama {
+        url: "http://127.0.0.1:1".to_string(),
+        model: "new-model".to_string(),
+    };
+    let opts = IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: new_provider.clone(),
+        log_tx: None,
+    };
+    let stats = index_directory(opts.clone()).unwrap();
+
+    assert!(stats.embed_failed_count > 0);
+    let kept_embeddings = HnswIndex::load(idx.path())
+        .expect("HNSW index was wiped although the new provider produced no vectors")
+        .to_embeddings();
+    assert_eq!(
+        kept_embeddings.get("main.rs::main#fn").map(Vec::as_slice),
+        Some(&[1.0, 0.0][..]),
+        "the previous model's vectors should remain untouched"
+    );
+    assert_eq!(
+        HnswMeta::load(idx.path()).unwrap().model_id,
+        "old-model",
+        "a failed rebuild must not claim the old vectors belong to the new model"
+    );
+
+    // A watcher can call indexing repeatedly while the provider is down. The
+    // saved timestamps and retry backoff avoid repeating the full embed pass.
+    let retry = idx.path().join("hnsw_retry.json");
+    assert!(
+        retry.exists(),
+        "failed model rebuild should schedule a retry"
+    );
+    let next = index_directory(opts.clone()).unwrap();
+    assert_eq!(
+        next.file_count, 0,
+        "unchanged files should stay incremental"
+    );
+    assert_eq!(
+        next.embed_failed_count, 0,
+        "cooldown should skip embedding calls"
+    );
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old-model");
+
+    // Simulate the retry deadline elapsing, then recover the provider.
+    let mut retry_state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&retry).unwrap()).unwrap();
+    retry_state["retry_at"] = serde_json::json!(0);
+    fs::write(&retry, serde_json::to_vec(&retry_state).unwrap()).unwrap();
+    let (url, stop, server) = start_embedding_server();
+    let mut recovered_opts = opts;
+    recovered_opts.embed_provider = EmbedProvider::Ollama {
+        url,
+        model: "new-model".to_string(),
+    };
+    let recovered = index_directory(recovered_opts).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.join().unwrap();
+    assert_eq!(recovered.embed_failed_count, 0);
+    assert!(recovered.vector_count > 0);
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "new-model");
+    assert!(
+        !retry.exists(),
+        "successful rebuild should clear retry state"
+    );
+}
+
+#[test]
+fn same_model_outage_does_not_retain_the_old_index_after_file_changes() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    fs::write(
+        src.path().join("main.rs"),
+        "fn main() { println!(\"old\"); }\n",
+    )
+    .unwrap();
+    index_directory(IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::None,
+        log_tx: None,
+    })
+    .unwrap();
+    HnswIndex::build(&[("main.rs::main#fn".to_string(), vec![1.0, 0.0])])
+        .save(idx.path())
+        .unwrap();
+    HnswMeta {
+        model_id: "same-model".to_string(),
+        dimension: 2,
+        vector_count: 1,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    edit_file(
+        &src.path().join("main.rs"),
+        "fn main() { println!(\"new\"); }\n",
+    );
+    let stats = index_directory(IndexOptions {
+        reset: false,
+        path: src.path().to_path_buf(),
+        index_dir: idx.path().to_path_buf(),
+        progress: None,
+        embed_provider: EmbedProvider::Ollama {
+            url: "http://127.0.0.1:1".to_string(),
+            model: "same-model".to_string(),
+        },
+        log_tx: None,
+    })
+    .unwrap();
+
+    assert!(stats.embed_failed_count > 0);
+    assert!(HnswIndex::load(idx.path()).is_none());
+    assert!(HnswMeta::load(idx.path()).is_none());
+}
+
+/// An Ollama provider for `model` that refuses every connection.
+fn unreachable_ollama(model: &str) -> ecotokens::config::settings::EmbedProvider {
+    ecotokens::config::settings::EmbedProvider::Ollama {
+        url: "http://127.0.0.1:1".to_string(),
+        model: model.to_string(),
+    }
+}
+
+fn opts_with(
+    src: &TempDir,
+    idx: &std::path::Path,
+    provider: ecotokens::config::settings::EmbedProvider,
+) -> IndexOptions {
+    IndexOptions {
+        embed_provider: provider,
+        ..opts_for(src, idx)
+    }
+}
+
+/// Indexes the `make_fixture` files and stores an HNSW index that claims to
+/// come from `model`, with one vector for `main.rs` and one for `lib.rs`.
+fn seed_model_index(src: &TempDir, idx: &std::path::Path, model: &str) {
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    make_fixture(src);
+    index_directory(opts_for(src, idx)).unwrap();
+    HnswIndex::build(&[
+        ("main.rs::main#fn".to_string(), vec![1.0, 0.0]),
+        ("lib.rs::greet#fn".to_string(), vec![0.0, 1.0]),
+    ])
+    .save(idx)
+    .unwrap();
+    HnswMeta {
+        model_id: model.to_string(),
+        dimension: 2,
+        vector_count: 2,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx)
+    .unwrap();
+}
+
+/// Writes `content` to `path` and moves its mtime forward, so an index run
+/// sees the change without waiting for the next second.
+fn edit_file(path: &std::path::Path, content: &str) {
+    fs::write(path, content).unwrap();
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+}
+
+fn write_retry_state(idx: &std::path::Path, model: &str, retry_at: i64) {
+    let state = serde_json::json!({ "model_id": model, "failures": 3, "retry_at": retry_at });
+    fs::write(idx.join("hnsw_retry.json"), state.to_string()).unwrap();
+}
+
+#[test]
+fn reset_during_the_backoff_embeds_with_the_new_provider() {
+    use ecotokens::config::settings::EmbedProvider;
+    use ecotokens::search::hnsw::HnswMeta;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    seed_model_index(&src, idx.path(), "old-model");
+    index_directory(opts_with(&src, idx.path(), unreachable_ollama("new-model"))).unwrap();
+    assert!(idx.path().join("hnsw_retry.json").exists());
+
+    // The provider is back before the retry is due: `--reset` must not wait.
+    let (url, stop, server) = start_embedding_server();
+    let mut opts = opts_with(
+        &src,
+        idx.path(),
+        EmbedProvider::Ollama {
+            url,
+            model: "new-model".to_string(),
+        },
+    );
+    opts.reset = true;
+    let stats = index_directory(opts).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.join().unwrap();
+
+    assert!(stats.vector_count > 0, "{stats:?}");
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "new-model");
+    assert!(!idx.path().join("hnsw_retry.json").exists());
+}
+
+#[test]
+fn an_interrupted_model_change_keeps_the_previous_index() {
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+    use ecotokens::search::index::index_directory_until;
+    use std::sync::atomic::AtomicBool;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    seed_model_index(&src, idx.path(), "old-model");
+
+    // Cancelled before the first file: no vector, no failure.
+    let opts = opts_with(&src, idx.path(), unreachable_ollama("new-model"));
+    let stats = index_directory_until(opts, &AtomicBool::new(true)).unwrap();
+
+    assert_eq!(stats.embed_failed_count, 0);
+    assert_eq!(
+        HnswIndex::load(idx.path()).unwrap().to_embeddings().len(),
+        2
+    );
+    assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old-model");
+    assert!(
+        !idx.path().join("hnsw_retry.json").exists(),
+        "an interruption is not a provider failure"
+    );
+}
+
+#[test]
+fn files_edited_while_the_new_model_is_down_lose_their_old_vectors() {
+    use ecotokens::search::hnsw::{HnswIndex, HnswMeta};
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    seed_model_index(&src, idx.path(), "old-model");
+    let opts = opts_with(&src, idx.path(), unreachable_ollama("new-model"));
+    index_directory(opts.clone()).unwrap();
+    assert_eq!(
+        HnswIndex::load(idx.path()).unwrap().to_embeddings().len(),
+        2,
+        "unchanged files keep their vectors"
+    );
+
+    // Chunk ids survive an edit: the kept vector of `main.rs` no longer
+    // matches its content and must not be reused if the old model comes back.
+    edit_file(
+        &src.path().join("main.rs"),
+        "fn main() {\n    println!(\"edited\");\n}\n",
+    );
+    index_directory(opts).unwrap();
+
+    let kept = HnswIndex::load(idx.path()).unwrap().to_embeddings();
+    assert!(!kept.contains_key("main.rs::main#fn"), "{kept:?}");
+    assert!(kept.contains_key("lib.rs::greet#fn"));
+    let meta = HnswMeta::load(idx.path()).unwrap();
+    assert_eq!(meta.model_id, "old-model");
+    assert_eq!(meta.vector_count, 1);
+}
+
+#[test]
+fn a_retry_deadline_beyond_the_longest_backoff_is_due() {
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    seed_model_index(&src, idx.path(), "old-model");
+    // Written by a clock one day ahead of the current one.
+    write_retry_state(
+        idx.path(),
+        "new-model",
+        chrono::Utc::now().timestamp() + 86_400,
+    );
+
+    let stats =
+        index_directory(opts_with(&src, idx.path(), unreachable_ollama("new-model"))).unwrap();
+
+    assert!(
+        stats.embed_failed_count > 0,
+        "the retry should be attempted"
+    );
+}
+
+#[test]
+fn publishing_one_model_keeps_the_retry_state_of_another() {
+    use ecotokens::config::settings::EmbedProvider;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    make_fixture(&src);
+    // The configured model is in backoff while a run with another model (a
+    // watcher started before the config change) publishes its vectors.
+    write_retry_state(
+        idx.path(),
+        "new-model",
+        chrono::Utc::now().timestamp() + 600,
+    );
+    let (url, stop, server) = start_embedding_server();
+    let stats = index_directory(opts_with(
+        &src,
+        idx.path(),
+        EmbedProvider::Ollama {
+            url,
+            model: "old-model".to_string(),
+        },
+    ))
+    .unwrap();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    server.join().unwrap();
+
+    assert!(stats.vector_count > 0);
+    assert!(idx.path().join("hnsw_retry.json").exists());
+}
+
+#[test]
+fn a_model_change_stops_calling_a_failing_provider() {
+    use ecotokens::search::hnsw::HnswMeta;
+
+    let src = TempDir::new().unwrap();
+    let idx = TempDir::new().unwrap();
+    for i in 0..15 {
+        fs::write(
+            src.path().join(format!("f{i}.rs")),
+            format!("fn f{i}() {{}}\n"),
+        )
+        .unwrap();
+    }
+    index_directory(opts_for(&src, idx.path())).unwrap();
+    HnswMeta {
+        model_id: "old-model".to_string(),
+        dimension: 2,
+        vector_count: 0,
+        indexed_at: "2026-01-01T00:00:00Z".to_string(),
+    }
+    .save(idx.path())
+    .unwrap();
+
+    let stats =
+        index_directory(opts_with(&src, idx.path(), unreachable_ollama("new-model"))).unwrap();
+
+    // MODEL_CHANGE_FAILURE_LIMIT consecutive failures, then no more calls.
+    assert_eq!(stats.chunk_count, 15);
+    assert_eq!(stats.embed_failed_count, 10, "{stats:?}");
 }
 
 /// Segment ids that `meta.json` still references, as 32-char hex file prefixes.
