@@ -8,6 +8,109 @@ pub const DEFAULT_LOCAL_MODEL: &str = "llama3.2:latest";
 /// all-MiniLM-L6-v2 as a Candle (HuggingFace) model id: the default embedding model.
 pub const DEFAULT_CANDLE_EMBED_MODEL: &str = "sentence-transformers/all-MiniLM-L6-v2";
 
+/// Ollama base URL used when no URL is configured and `OLLAMA_HOST` is unset.
+pub const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
+
+/// Default Ollama port, applied when `OLLAMA_HOST` names a host without one.
+const DEFAULT_OLLAMA_PORT: u16 = 11434;
+
+/// Normalizes an `OLLAMA_HOST` value the way Ollama reads it: `host`,
+/// `host:port`, `:port`, an IPv6 address or an http(s) URL, optionally quoted.
+/// The default port is 80 or 443 when the value names the scheme, else 11434; an
+/// invalid port counts as missing. Wildcard bind addresses (`0.0.0.0`, `::`)
+/// make a server listen everywhere, so a client reaches it on 127.0.0.1.
+/// Returns `None` for an empty or unusable value.
+pub fn normalize_ollama_host(raw: &str) -> Option<String> {
+    let raw = raw.trim().trim_matches(['"', '\'']).trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (scheme, rest, default_port) = match raw.split_once("://") {
+        Some((s, rest)) if s.eq_ignore_ascii_case("http") => ("http", rest, 80),
+        Some((s, rest)) if s.eq_ignore_ascii_case("https") => ("https", rest, 443),
+        Some(_) => return None,
+        None => ("http", raw, DEFAULT_OLLAMA_PORT),
+    };
+    // Endpoint paths are appended to the base URL: drop any query or fragment.
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (userinfo, host_port) = authority.split_at(authority.rfind('@').map_or(0, |i| i + 1));
+
+    // The port is read from the text: `Url::port()` also returns `None` for an
+    // explicit port that is the default of the scheme.
+    let (host, port) = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let (host, tail) = bracketed.split_once(']')?;
+        (host, tail.strip_prefix(':'))
+    } else if host_port.matches(':').count() > 1 {
+        (host_port, None) // bare IPv6 address
+    } else {
+        match host_port.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (host_port, None),
+        }
+    };
+    let port = port
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(default_port);
+    let host = match host.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_string(),
+        Ok(ip) => format!("[{ip}]"),
+        Err(_) if host.is_empty() || host == "0.0.0.0" => "127.0.0.1".to_string(),
+        Err(_) => host.to_string(),
+    };
+    let url = format!("{scheme}://{userinfo}{host}:{port}{path}")
+        .parse::<reqwest::Url>()
+        .ok()?;
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+/// Resolves the effective Ollama URL: the configured value, else `OLLAMA_HOST`,
+/// else [`DEFAULT_OLLAMA_URL`]. The second item names that source, for display.
+/// An empty configured value counts as not configured.
+pub fn resolve_ollama_url(configured: Option<&str>) -> (String, &'static str) {
+    resolve_ollama_url_with(configured, std::env::var("OLLAMA_HOST").ok().as_deref())
+}
+
+/// [`resolve_ollama_url`] with the value of `OLLAMA_HOST` passed in.
+pub fn resolve_ollama_url_with(
+    configured: Option<&str>,
+    ollama_host: Option<&str>,
+) -> (String, &'static str) {
+    if let Some(url) = configured.map(str::trim).filter(|u| !u.is_empty()) {
+        return (url.to_string(), "configured");
+    }
+    let default = DEFAULT_OLLAMA_URL.to_string();
+    match ollama_host.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(host) => match normalize_ollama_host(host) {
+            Some(url) => (url, "OLLAMA_HOST"),
+            None => (default, "default, invalid OLLAMA_HOST ignored"),
+        },
+        None => (default, "default"),
+    }
+}
+
+/// Whether `url` points to the local machine: the only target allowed for AI
+/// summary and rewrite (FR-019).
+pub fn is_localhost_url(url: &reqwest::Url) -> bool {
+    // `host_str` keeps the brackets of an IPv6 address.
+    matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+    )
+}
+
+/// Hides the `user:password@` part of a URL before it is displayed.
+pub fn redact_url_credentials(url: &str) -> String {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| start + i);
+    match url[start..end].rfind('@') {
+        Some(at) => format!("{}***{}", &url[..start], &url[start + at..]),
+        None => url.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EmbedProvider {
@@ -19,8 +122,14 @@ pub enum EmbedProvider {
     /// Disabled — embed_text returns None, search falls back to BM25 only.
     None,
     /// Ollama HTTP embedding API (e.g. qwen3-embedding:latest). An Ollama provider without a
-    /// model is not valid: it falls back to Candle's all-MiniLM-L6-v2.
-    Ollama { url: String, model: String },
+    /// model is not valid: it falls back to Candle's all-MiniLM-L6-v2. An empty `url` means
+    /// "not configured": it is resolved at use time (see [`resolve_ollama_url`]), so the
+    /// environment is never written into the saved config.
+    Ollama {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        url: String,
+        model: String,
+    },
     /// Catch-all for legacy configs (ollama, lm_studio) — migrated to Candle at load time.
     Legacy,
 }
@@ -45,7 +154,7 @@ impl<'de> serde::Deserialize<'de> for EmbedProvider {
                 let url = value
                     .get("url")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("http://localhost:11434")
+                    .unwrap_or("")
                     .to_string();
                 match value
                     .get("model")
@@ -97,7 +206,7 @@ pub struct Settings {
     pub ai_summary_enabled: bool,
     #[serde(default)]
     pub ai_summary_model: Option<String>,
-    /// Ollama base URL for AI summary (defaults to "http://localhost:11434")
+    /// Ollama base URL for AI summary (defaults to `OLLAMA_HOST`, then "http://localhost:11434")
     #[serde(default)]
     pub ai_summary_url: Option<String>,
     /// Minimum token count to trigger AI summarization (default: 2500)
@@ -127,7 +236,7 @@ pub struct Settings {
     /// then a built-in default, at call time.
     #[serde(default)]
     pub rewrite_model: Option<String>,
-    /// Ollama base URL for rewrite (defaults to "http://localhost:11434"). Must
+    /// Ollama base URL for rewrite (defaults to `OLLAMA_HOST`, then "http://localhost:11434"). Must
     /// resolve to the local machine (FR-019).
     #[serde(default)]
     pub rewrite_url: Option<String>,
@@ -778,15 +887,6 @@ impl Settings {
         matches!(mode, "tone" | "reading-level" | "translate")
     }
 
-    fn is_localhost_url(url: &str) -> bool {
-        url.parse::<reqwest::Url>()
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_string))
-            .is_some_and(|host| {
-                matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
-            })
-    }
-
     // Exposed for callers that want to validate settings explicitly
     // (tests, tooling, or future CLI checks); also run at load time (see
     // `load_from_paths`), where violations are reported rather than silently
@@ -807,10 +907,15 @@ impl Settings {
             ));
         }
 
-        if let Some(url) = &self.rewrite_url {
-            if !Self::is_localhost_url(url) {
+        // A blank URL counts as not configured (see `resolve_ollama_url`).
+        if let Some(url) = self.rewrite_url.as_deref().map(str::trim) {
+            let local = url
+                .parse::<reqwest::Url>()
+                .is_ok_and(|u| is_localhost_url(&u));
+            if !url.is_empty() && !local {
                 errors.push(format!(
-                    "rewrite_url must resolve to localhost, 127.0.0.1, or ::1, got: {url}"
+                    "rewrite_url must resolve to localhost, 127.0.0.1, or ::1, got: {}",
+                    redact_url_credentials(url)
                 ));
             }
         }

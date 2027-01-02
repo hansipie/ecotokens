@@ -155,7 +155,7 @@ An Ollama provider needs an explicit model. Without `--embed-model` (or without 
 # Switch to Ollama with qwen3-embedding (Ollama must be running)
 ecotokens config --embed-provider ollama --embed-model qwen3-embedding:latest
 
-# Custom URL (default: http://localhost:11434)
+# Custom URL (default: OLLAMA_HOST, then http://localhost:11434)
 ecotokens config --embed-provider ollama \
   --embed-url http://localhost:11434 \
   --embed-model qwen3-embedding:latest
@@ -166,6 +166,8 @@ ecotokens config --embed-model nomic-embed-text
 # Revert to Candle
 ecotokens config --embed-provider candle
 ```
+
+> The Ollama provider sends code chunks and search queries to its URL. If `OLLAMA_HOST` names a remote server and you want embeddings to stay local, set `--embed-url http://localhost:11434`: a saved URL wins over `OLLAMA_HOST`. This also applies to the `http://localhost:11434` that older versions saved by default.
 
 > When switching between providers (or between models with different output dimensions), `ecotokens index` automatically detects the change and rebuilds the vector index.
 

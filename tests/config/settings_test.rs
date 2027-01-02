@@ -264,3 +264,158 @@ fn embed_provider_without_model_falls_back_to_candle_all_minilm() {
         serde_json::from_str(r#"{"embed_provider": {"type": "ollama", "model": " "}}"#).unwrap();
     assert_eq!(blank.embed_provider, candle.embed_provider);
 }
+
+#[test]
+fn ollama_host_bare_host_gets_scheme_and_default_port() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    assert_eq!(
+        normalize_ollama_host("gpu-box").as_deref(),
+        Some("http://gpu-box:11434")
+    );
+    assert_eq!(
+        normalize_ollama_host("10.0.0.5:8080").as_deref(),
+        Some("http://10.0.0.5:8080")
+    );
+    assert_eq!(
+        normalize_ollama_host("http://localhost:11434/").as_deref(),
+        Some("http://localhost:11434")
+    );
+    assert_eq!(normalize_ollama_host("  "), None);
+}
+
+#[test]
+fn ollama_host_bare_ipv6_is_bracketed() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    assert_eq!(
+        normalize_ollama_host("::1").as_deref(),
+        Some("http://[::1]:11434")
+    );
+    assert_eq!(
+        normalize_ollama_host("[::1]:8080").as_deref(),
+        Some("http://[::1]:8080")
+    );
+}
+
+#[test]
+fn ollama_host_default_port_follows_an_explicit_scheme() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    for (raw, expected) in [
+        // `Url` leaves out a port that is the default of the scheme.
+        ("https://gpu.example", "https://gpu.example"),
+        ("https://gpu.example:443", "https://gpu.example"),
+        ("http://gpu.example", "http://gpu.example"),
+        ("gpu-box:80", "http://gpu-box"),
+        (
+            "https://gpu.example:8443/ollama/",
+            "https://gpu.example:8443/ollama",
+        ),
+        ("gpu-box/ollama", "http://gpu-box:11434/ollama"),
+        ("http://localhost:11434?x=1", "http://localhost:11434"),
+    ] {
+        assert_eq!(
+            normalize_ollama_host(raw).as_deref(),
+            Some(expected),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn ollama_host_accepts_the_other_ollama_forms() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    for (raw, expected) in [
+        (":8080", "http://127.0.0.1:8080"),
+        ("\"gpu-box:8080\"", "http://gpu-box:8080"),
+        ("gpu-box:bad", "http://gpu-box:11434"),
+        ("2001:db8::1/api", "http://[2001:db8::1]:11434/api"),
+    ] {
+        assert_eq!(
+            normalize_ollama_host(raw).as_deref(),
+            Some(expected),
+            "{raw}"
+        );
+    }
+    assert_eq!(normalize_ollama_host("ftp://localhost:21"), None);
+}
+
+#[test]
+fn ollama_host_wildcard_address_means_loopback() {
+    use ecotokens::config::settings::normalize_ollama_host;
+    for (raw, expected) in [
+        ("0.0.0.0", "http://127.0.0.1:11434"),
+        ("0.0.0.0:8080", "http://127.0.0.1:8080"),
+        ("http://0.0.0.0:11434", "http://127.0.0.1:11434"),
+        ("::", "http://127.0.0.1:11434"),
+        ("[::]:8080", "http://127.0.0.1:8080"),
+    ] {
+        assert_eq!(
+            normalize_ollama_host(raw).as_deref(),
+            Some(expected),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn ollama_url_order_is_configured_then_env_then_default() {
+    use ecotokens::config::settings::{resolve_ollama_url_with, DEFAULT_OLLAMA_URL};
+    let resolve = |configured, env| {
+        let (url, source) = resolve_ollama_url_with(configured, env);
+        (url, source.to_string())
+    };
+    let expect = |url: &str, source: &str| (url.to_string(), source.to_string());
+    assert_eq!(
+        resolve(Some("http://localhost:9"), Some("gpu-box")),
+        expect("http://localhost:9", "configured")
+    );
+    for blank in [None, Some(""), Some("  ")] {
+        assert_eq!(
+            resolve(blank, Some("gpu-box")),
+            expect("http://gpu-box:11434", "OLLAMA_HOST")
+        );
+        assert_eq!(resolve(blank, None), expect(DEFAULT_OLLAMA_URL, "default"));
+    }
+    assert_eq!(
+        resolve(None, Some(" ")),
+        expect(DEFAULT_OLLAMA_URL, "default")
+    );
+    assert_eq!(
+        resolve(None, Some("ftp://x")),
+        expect(DEFAULT_OLLAMA_URL, "default, invalid OLLAMA_HOST ignored")
+    );
+}
+
+#[test]
+fn ollama_provider_without_url_is_saved_without_url() {
+    let json = r#"{"type":"ollama","model":"nomic-embed-text"}"#;
+    let embed: EmbedProvider = serde_json::from_str(json).unwrap();
+    assert!(matches!(&embed, EmbedProvider::Ollama { url, .. } if url.is_empty()));
+    assert_eq!(serde_json::to_string(&embed).unwrap(), json);
+}
+
+#[test]
+fn blank_rewrite_url_is_valid_but_a_remote_one_is_not() {
+    let with_url = |url: &str| Settings {
+        rewrite_url: Some(url.to_string()),
+        ..Settings::default()
+    };
+    assert_eq!(with_url("").validate(), Ok(()));
+    assert_eq!(with_url("http://[::1]:11434").validate(), Ok(()));
+    let err = with_url("http://user:hunter2@gpu-box")
+        .validate()
+        .unwrap_err();
+    assert!(err.contains("gpu-box") && !err.contains("hunter2"), "{err}");
+}
+
+#[test]
+fn url_credentials_are_redacted() {
+    use ecotokens::config::settings::redact_url_credentials;
+    assert_eq!(
+        redact_url_credentials("https://user:p@ss@gpu:8443/x@y"),
+        "https://***@gpu:8443/x@y"
+    );
+    assert_eq!(
+        redact_url_credentials("http://localhost:11434"),
+        "http://localhost:11434"
+    );
+}

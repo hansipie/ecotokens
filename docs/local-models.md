@@ -4,6 +4,8 @@
 
 Optional features that use a model running on your machine (Ollama): AI summarization and text rewrite.
 
+Without `ai_summary_url` or `rewrite_url`, they use the `OLLAMA_HOST` environment variable, then `http://localhost:11434`. `OLLAMA_HOST=0.0.0.0` (or `::`), which makes the Ollama server listen on all interfaces, is read as `127.0.0.1`. Both features refuse an address that is not local.
+
 ## AI summarization (optional)
 
 When enabled, large command outputs (> ~2500 tokens) are summarized by a local Ollama model instead of being truncated. Falls back to generic filtering if Ollama is unavailable or times out.

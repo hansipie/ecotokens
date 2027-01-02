@@ -22,8 +22,12 @@ embed_provider        : candle model=sentence-transformers/all-MiniLM-L6-v2
 ai_summary_enabled    : false
 ai_summary_model      : llama3.2:latest (default)
 ai_summary_url        : http://localhost:11434 (default)
+rewrite_url           : http://localhost:11434 (default)
+rewrite_model         : ai_summary_model, then llama3.2:latest (default)
 abbreviations_enabled : false
 ```
+
+Each Ollama URL is followed by its source: `configured` (saved in `config.json`), `OLLAMA_HOST` (the environment variable) or `default`. Credentials in a URL are hidden. `--json` shows the saved settings only, without the resolved URLs.
 
 ### Debug mode
 

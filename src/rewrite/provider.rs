@@ -13,8 +13,6 @@ pub trait RewriteProvider: Send + Sync {
     fn generate(&self, prompt: &str, timeout: Duration) -> Result<String, ProviderError>;
 }
 
-const DEFAULT_REWRITE_URL: &str = "http://localhost:11434";
-
 /// Reuses the request shape and SSRF guard proven in
 /// `src/filter/ai_summary.rs:47-57`, but with sampling parameters suited to
 /// rewriting rather than summarization (research.md §2).
@@ -28,12 +26,12 @@ impl OllamaProvider {
     /// Validates that `url` resolves to the local machine before storing it
     /// (FR-019). Reject anything else before any request is ever built.
     pub fn new(url: Option<&str>, model: String) -> Result<Self, String> {
-        let url = url.unwrap_or(DEFAULT_REWRITE_URL).to_string();
+        let url = crate::config::settings::resolve_ollama_url(url).0;
         let parsed = url
             .parse::<reqwest::Url>()
             .map_err(|e| format!("invalid rewrite URL: {e}"))?;
-        let host = parsed.host_str().unwrap_or("");
-        if !matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+        if !crate::config::settings::is_localhost_url(&parsed) {
+            let host = parsed.host_str().unwrap_or("");
             return Err(format!("rewrite URL must point to localhost, got: {host}"));
         }
         Ok(Self { url, model })

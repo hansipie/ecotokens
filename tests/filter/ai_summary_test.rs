@@ -107,3 +107,28 @@ fn does_not_skip_invalid_json_lookalike() {
 
     assert!(!result.is_empty());
 }
+
+#[cfg(feature = "ai-summary")]
+#[test]
+fn ollama_host_goes_through_the_localhost_guard() {
+    use ecotokens::config::settings::{resolve_ollama_url_with, Settings};
+    use ecotokens::filter::ai_summary::try_ai_summary;
+
+    let error_for = |ollama_host: &str| {
+        let settings = Settings {
+            ai_summary_enabled: true,
+            ai_summary_min_tokens: 0,
+            ai_summary_timeout_ms: 500,
+            ai_summary_url: Some(resolve_ollama_url_with(None, Some(ollama_host)).0),
+            ..Settings::default()
+        };
+        try_ai_summary("some command output", &settings).expect_err("no server on this port")
+    };
+    // Port 1: nothing listens, so an accepted address fails on the request.
+    for local in ["[::1]:1", "0.0.0.0:1", "localhost:1"] {
+        let err = error_for(local);
+        assert!(!err.contains("must point to localhost"), "{local}: {err}");
+    }
+    let err = error_for("gpu-box:1");
+    assert!(err.contains("must point to localhost"), "{err}");
+}
