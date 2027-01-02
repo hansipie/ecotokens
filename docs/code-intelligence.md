@@ -195,3 +195,8 @@ ecotokens search "your query" --json
 ### Model change detection
 
 When the configured embedding model changes, `ecotokens index` automatically rebuilds the vector index (`hnsw_index.bin`) without touching the BM25 index. Embeddings for unchanged files are reused between runs.
+
+Indexing with embeddings disabled keeps the model name with the retained vectors.
+Re-enable the same model to search those vectors immediately. The next index run
+embeds only missing chunks. If an older index has an empty model name, the next
+run with a named model rebuilds the vectors.

@@ -1086,6 +1086,76 @@ mod issue_174 {
     }
 
     #[test]
+    fn disabled_embeddings_keep_vectors_searchable_when_the_same_model_returns() {
+        use ecotokens::search::hnsw::HnswMeta;
+        use ecotokens::search::query::RetrievalSource;
+
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let ollama = FakeOllama::start(true);
+        write_files(&src, &["kept.txt"]);
+        index(&src, &idx, ollama.provider("old"));
+        write_files(&src, &["added.txt"]);
+        index(&src, &idx, EmbedProvider::None);
+        assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old");
+
+        // No lexical match: the stored vector must work even before reindexing.
+        let hits = search_index(SearchOptions {
+            query: "zanzibar".into(),
+            top_k: 5,
+            index_dir: idx.path().to_path_buf(),
+            embed_provider: ollama.provider("old"),
+        })
+        .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file_path, "kept.txt");
+        assert_eq!(hits[0].retrieval_source, RetrievalSource::Vector);
+
+        let before = ollama.requests();
+        index(&src, &idx, ollama.provider("old"));
+        assert_eq!(
+            ollama.requests() - before,
+            1,
+            "only added.txt needs a vector"
+        );
+        assert_eq!(vector_count(&idx), 2);
+    }
+
+    #[test]
+    fn disabled_embeddings_do_not_hide_a_model_change() {
+        use ecotokens::search::hnsw::HnswMeta;
+
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let ollama = FakeOllama::start(true);
+        write_files(&src, &["a.txt", "b.txt"]);
+        index(&src, &idx, ollama.provider("old"));
+        index(&src, &idx, EmbedProvider::Legacy);
+        assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "old");
+
+        let before = ollama.requests();
+        index(&src, &idx, ollama.provider("new"));
+        assert_eq!(ollama.requests() - before, 2);
+        assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "new");
+    }
+
+    #[test]
+    fn an_empty_stored_model_name_requires_fresh_vectors() {
+        use ecotokens::search::hnsw::HnswMeta;
+
+        let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let ollama = FakeOllama::start(true);
+        write_files(&src, &["a.txt"]);
+        index(&src, &idx, ollama.provider("m"));
+        let mut meta = HnswMeta::load(idx.path()).unwrap();
+        meta.model_id.clear();
+        meta.save(idx.path()).unwrap();
+
+        let before = ollama.requests();
+        index(&src, &idx, ollama.provider("m"));
+        assert_eq!(ollama.requests() - before, 1);
+        assert_eq!(HnswMeta::load(idx.path()).unwrap().model_id, "m");
+    }
+
+    #[test]
     fn chunks_left_without_a_vector_are_embedded_once_the_provider_is_back() {
         let (src, idx) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         write_files(&src, &["a.txt", "b.txt"]);

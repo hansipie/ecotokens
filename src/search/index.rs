@@ -449,8 +449,9 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
     // after a backoff (`hnsw_retry.json`) instead of on every watcher cycle.
     // `model_changed` is true when an attempt is due in this run.
     let current_model_id = super::embed::configured_model_id(&opts.embed_provider);
+    let stored_model_id = HnswMeta::load(&opts.index_dir).map(|meta| meta.model_id);
     let model_mismatch = current_model_id
-        .zip(HnswMeta::load(&opts.index_dir).map(|meta| meta.model_id))
+        .zip(stored_model_id.as_deref())
         .is_some_and(|(current, stored)| current != stored);
     let model_changed = model_mismatch
         && current_model_id.is_some_and(|model| embedding_retry_due(&opts.index_dir, model));
@@ -818,7 +819,11 @@ fn index_directory_locked(opts: IndexOptions, cancel: &AtomicBool) -> tantivy::R
     } else if !embeddings.is_empty() {
         let hnsw_data: Vec<(String, Vec<f32>)> = embeddings.into_iter().collect();
         let vector_count = hnsw_data.len();
-        let model_id = current_model_id.unwrap_or_default().to_string();
+        // With embeddings disabled, every surviving vector still belongs to the stored model.
+        let model_id = current_model_id
+            .or(stored_model_id.as_deref())
+            .unwrap_or_default()
+            .to_string();
         let meta = HnswMeta {
             model_id: model_id.clone(),
             dimension: hnsw_data.iter().map(|(_, v)| v.len()).next().unwrap_or(0),
