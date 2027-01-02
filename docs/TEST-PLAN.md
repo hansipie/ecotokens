@@ -319,7 +319,7 @@ Long-running commands (`ecotokens filter`, issue #89):
 - stderr reaches the terminal while the command runs: `ecotokens filter -- sh -c 'echo early >&2; sleep 5'` shows `early` before the command ends
 - A command running longer than `stream_heartbeat_secs` prints `[ecotokens] still running (...)` on stderr at each interval; a quicker command prints nothing extra
 - The heartbeat never appears on stdout, and the filtered stdout, exit code and `gain` metrics match a run with `stream_heartbeat_secs: 0`
-- A private key block, `Bearer` + token, or `PASSWORD=` + value split over two stderr lines is masked as when the whole stream is masked; an unterminated key block is redacted whole
+- A private key block, `Bearer` + token, or `PASSWORD=` + value split over two stderr lines is masked as when the whole stream is masked; the key lines of an unterminated key block are redacted, however many there are, and the lines after them stay visible
 - The heartbeat's last line is masked and never shows a line from inside a private key block
 
 Raw output recovery (`ecotokens show`):
